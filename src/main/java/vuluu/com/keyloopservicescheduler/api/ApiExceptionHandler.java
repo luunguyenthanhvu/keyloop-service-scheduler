@@ -67,7 +67,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   @Override
   protected ResponseEntity<Object> handleHttpMessageNotReadable(
       HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-    return badRequest("Malformed request body: " + firstLine(ex.getMostSpecificCause().getMessage()));
+    // Strip "(class com.example...)" so internal class names do not leak to clients.
+    String reason = firstLine(ex.getMostSpecificCause().getMessage()).replaceAll("\\s*\\(class [^)]*\\)", "");
+    return badRequest("Malformed request body: " + reason);
   }
 
   @Override

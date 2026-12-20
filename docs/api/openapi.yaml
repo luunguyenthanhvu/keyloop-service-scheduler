@@ -1,0 +1,391 @@
+openapi: 3.1.0
+info:
+  title: Unified Service Scheduler API
+  description: |-
+    Keyloop technical assessment, Scenario A. Book a service appointment for a vehicle,
+    service type and dealership at a desired start time. The system assigns a qualified
+    technician and a compatible service bay that are both free for the whole service
+    duration. Errors use RFC 9457 problem details with a machine-readable 'code' and,
+    for 409, a 'reasons' list.
+  version: v1
+servers:
+- url: http://localhost:8080
+  description: Generated server url
+paths:
+  /api/v1/appointments:
+    post:
+      tags:
+      - Appointments
+      summary: Book a service appointment
+      description: "201 with Location on success. 400 invalid input or off-grid start;\
+        \ 404 unknown dealership, vehicle or service type; 409 not bookable with reasons[];\
+        \ 422 business rule violation (past, beyond 90 days, outside opening hours)."
+      operationId: book
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAppointmentRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AppointmentDetails"
+  /api/v1/appointments/{id}/cancel:
+    post:
+      tags:
+      - Appointments
+      summary: Cancel an appointment
+      description: "Frees the technician and bay. 409 if already cancelled, 422 if\
+        \ it has already started."
+      operationId: cancel
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AppointmentDetails"
+  /api/v1/vehicles:
+    get:
+      tags:
+      - Reference data
+      summary: List vehicles and their owners
+      operationId: vehicles
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VehicleView"
+  /api/v1/service-types:
+    get:
+      tags:
+      - Reference data
+      summary: "List service types with duration, required skill and bay type"
+      operationId: serviceTypes
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ServiceTypeView"
+  /api/v1/dealerships:
+    get:
+      tags:
+      - Reference data
+      summary: List dealerships with their service bays and technicians
+      operationId: dealerships
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DealershipView"
+  /api/v1/availability:
+    get:
+      tags:
+      - Availability
+      summary: Check whether one start time is bookable
+      description: "Runs the same validation and availability check as booking, without\
+        \ booking. The result is not a reservation: the slot can be taken before you\
+        \ book."
+      operationId: check
+      parameters:
+      - name: dealershipId
+        in: query
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: serviceTypeId
+        in: query
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: vehicleId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: startTime
+        in: query
+        description: ISO-8601 with offset; URL-encode '+' as %2B
+        required: true
+        schema:
+          type: string
+          format: date-time
+        example: 2027-01-04T09:00:00Z
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AvailabilityDetails"
+  /api/v1/appointments/{id}:
+    get:
+      tags:
+      - Appointments
+      summary: Get an appointment
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/AppointmentDetails"
+components:
+  schemas:
+    CreateAppointmentRequest:
+      type: object
+      properties:
+        dealershipId:
+          type: integer
+          format: int64
+          example: 1
+        vehicleId:
+          type: integer
+          format: int64
+          example: 1
+        serviceTypeId:
+          type: integer
+          format: int64
+          example: 1
+        startTime:
+          type: string
+          format: date-time
+          description: "Desired start, ISO-8601 with offset, on a 15-minute boundary\
+            \ in the dealership's local time"
+          example: 2027-01-04T09:00:00+07:00
+      required:
+      - dealershipId
+      - serviceTypeId
+      - startTime
+      - vehicleId
+    AppointmentDetails:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        status:
+          type: string
+        dealership:
+          $ref: "#/components/schemas/Ref"
+        customer:
+          $ref: "#/components/schemas/Ref"
+        vehicle:
+          $ref: "#/components/schemas/VehicleRef"
+        serviceType:
+          $ref: "#/components/schemas/ServiceTypeRef"
+        technician:
+          $ref: "#/components/schemas/Ref"
+        serviceBay:
+          $ref: "#/components/schemas/BayRef"
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        localStartTime:
+          type: string
+          format: date-time
+        localEndTime:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+    BayRef:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        bayType:
+          type: string
+    Ref:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    ServiceTypeRef:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        code:
+          type: string
+        name:
+          type: string
+        durationMinutes:
+          type: integer
+          format: int32
+    VehicleRef:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        vin:
+          type: string
+        make:
+          type: string
+        model:
+          type: string
+    VehicleView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        vin:
+          type: string
+        make:
+          type: string
+        model:
+          type: string
+        modelYear:
+          type: integer
+          format: int32
+        ownerCustomerId:
+          type: integer
+          format: int64
+        ownerName:
+          type: string
+    ServiceTypeView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        code:
+          type: string
+        name:
+          type: string
+        durationMinutes:
+          type: integer
+          format: int32
+        requiredSkill:
+          type: string
+        requiredBayType:
+          type: string
+    BayView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        bayType:
+          type: string
+    DealershipView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        timeZone:
+          type: string
+        serviceBays:
+          type: array
+          items:
+            $ref: "#/components/schemas/BayView"
+        technicians:
+          type: array
+          items:
+            $ref: "#/components/schemas/TechnicianView"
+    TechnicianView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        skills:
+          type: array
+          items:
+            type: string
+    AvailabilityDetails:
+      type: object
+      properties:
+        available:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+            enum:
+            - NO_QUALIFIED_TECHNICIAN_AVAILABLE
+            - NO_BAY_AVAILABLE
+            - VEHICLE_ALREADY_BOOKED
+            - SLOT_TAKEN_CONCURRENTLY
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        localStartTime:
+          type: string
+          format: date-time
+        localEndTime:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+        freeQualifiedTechnicians:
+          type: integer
+          format: int32
+        freeBays:
+          type: integer
+          format: int32
+        conflictingAppointmentId:
+          type: integer
+          format: int64

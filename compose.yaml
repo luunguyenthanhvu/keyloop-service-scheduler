@@ -1,1 +1,33 @@
-services: { }
+# Two ways to run (see README):
+#  1. ./mvnw spring-boot:run   -> spring-boot-docker-compose starts only "postgres" from this file
+#  2. docker compose up --build -> runs postgres + the app container (no local Java needed)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: scheduler
+      POSTGRES_USER: scheduler
+      POSTGRES_PASSWORD: scheduler
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scheduler -d scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/scheduler
+      DB_USER: scheduler
+      DB_PASSWORD: scheduler
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+    ports:
+      - "8080:8080"
+    labels:
+      # Tell spring-boot-docker-compose not to start/connect to this service during spring-boot:run.
+      org.springframework.boot.ignore: "true"
