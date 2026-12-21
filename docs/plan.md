@@ -1,6 +1,6 @@
 # Implementation Plan: Unified Service Scheduler (Scenario A, backend)
 
-**Status: DRAFT, awaiting tech lead review.** Nothing in this plan is implemented until the tech lead approves it. After approval, work proceeds **one phase at a time**: implement, show evidence, tech lead reviews, then the next phase starts.
+**Status: APPROVED by the tech lead on 2026-12-21.** Implementation choices P-1 to P-10 are decided in section 6. Work proceeds **one phase at a time**: implement, show evidence, tech lead reviews, then the next phase starts.
 
 - Decisions: [open-questions.md](open-questions.md) (OQ-1 to OQ-26), summarised in [CLAUDE.md](../CLAUDE.md).
 - Requirements: [requirements.md](requirements.md) (REQ-x.y).
@@ -15,6 +15,8 @@
 3. **Evidence.** A phase is done only when its exit criteria are shown passing (test output or command output), not when code is written.
 4. **Prototype branch.** `feat/booking-core` is a **temporary prototype** written ahead of the plan by Claude (claude.ai). It was not reviewed. It may be used as a reference to save time, but any code taken from it is re-reviewed inside the phase that needs it, and it is never merged.
 5. **AI log.** Each phase appends an entry to [ai-log.md](ai-log.md): what was delegated, what the AI got wrong, what the tech lead changed or rejected.
+6. **Commits.** AI tools never commit or push. They hand over the changed files, a per-file changelog and a suggested commit message (with REQ/OQ IDs). The tech lead reviews, runs `./mvnw verify` and commits under their own name.
+7. **Tracking.** Each phase has a GitHub issue (#2 plan approval, #3 to #10 for Phases 0 to 7); the PR closes it.
 
 Priority labels: **MUST** (required by the brief or for correctness), **SHOULD** (agreed, do after all MUSTs), **NICE** (only if time remains).
 
@@ -57,9 +59,9 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 
 | ID | Task |
 |---|---|
-| T0.1 | Add dependencies: web MVC, validation, data JPA, Flyway (+ PostgreSQL module), PostgreSQL driver, actuator, Prometheus registry, springdoc (Boot 4 line), Testcontainers PostgreSQL. Decide P-1 (Lombok) |
+| T0.1 | Add dependencies: web MVC, validation, data JPA, Flyway (+ PostgreSQL module), PostgreSQL driver, actuator, Prometheus registry, springdoc (Boot 4 line), Testcontainers PostgreSQL. Keep Lombok, remove devtools (P-1) |
 | T0.2 | `compose.yaml` with `postgres:16-alpine` |
-| T0.3 | Test base class: Testcontainers PostgreSQL 16 (+ optional `TEST_DB_URL`, P-5); one empty context test |
+| T0.3 | Test base class: Testcontainers PostgreSQL 16 only (P-5 rejected); one empty context test |
 
 **Exit:** `./mvnw verify` green on the tech lead's machine (Docker); `./mvnw spring-boot:run` starts and `/actuator/health` is UP. Time-box 45 min; if it fails, stop and report.
 
@@ -80,7 +82,7 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 |---|---|---|
 | T2.1 | `BookingRules` (pure, injected `Clock`): grid in local time (400); past / 90-day horizon (422); appointment must fit one opening interval of that dealership (422) | OQ-3, 5, 21 |
 | T2.2 | Duration resolution: override else default; `end_at` computed by the server | OQ-4 |
-| T2.3 | `AvailabilityChecker`: free qualified technicians, free compatible bays, vehicle clashes (same overlap predicate as the constraints, P-2) | REQ-2.1..2.7, OQ-9, 10, 20 |
+| T2.3 | `AvailabilityChecker`: free qualified technicians, free compatible bays, vehicle clashes; JPQL overlap predicate `a.startAt < :end AND a.endAt > :start`, equivalent to the constraints' `[)` ranges (P-2) | REQ-2.1..2.7, OQ-9, 10, 20 |
 | T2.4 | `BookingService` (no retry yet): prepare in a read-only transaction, refuse with all reasons, insert | REQ-1, REQ-3, OQ-6, 8, 14 |
 | T2.5 | `POST` + `GET /appointments`; request record without end/duration; unknown fields -> 400 | OQ-4, 16 |
 | T2.6 | `ApiExceptionHandler`: RFC 9457 with `code`, `reasons` | OQ-22 |
@@ -118,10 +120,10 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 | ID | Task | Refs |
 |---|---|---|
 | T5.1 | `X-Request-Id` filter with safe-pattern check; MDC; echoed header | OQ-24 |
-| T5.2 | JSON logs (P-6); one log line per booking outcome and per lost race | OQ-24 |
+| T5.2 | JSON logs under a `json` profile, enabled in the Docker `app` service (P-6); one log line per booking outcome and per lost race | OQ-24 |
 | T5.3 | Metrics `booking.outcome{result,reason}`, `booking.duration`, `booking.retry{resource}`; actuator health/info/prometheus | OQ-24 |
 | T5.4 | OpenAPI metadata, export `docs/api/openapi.yaml`; `docs/curl-examples.md` run against seed data | REQ-4.3 |
-| T5.5 | `Dockerfile` + `app` service in compose (P-7) | |
+| T5.5 | Multi-stage `Dockerfile` (Maven build inside Docker) + `app` service in compose: running needs only Docker; tests need JDK 21 + Docker (P-7) | |
 | T5.6 | NICE: read-only `GET /dealerships`, `/service-types` | OQ-15 |
 
 **Exit:** tests for request id and metrics green; `docker compose up --build` works on the tech lead's machine; every cURL example verified.
@@ -153,27 +155,28 @@ If behind: cut Phase 6 first, then T4.4, then T4.2-T4.3 (move to future extensio
 
 ---
 
-## 6. Implementation choices to confirm in this review
+## 6. Implementation choices (decided 2026-12-21)
 
-These came from the prototype branch and have not been approved.
+These came from the prototype branch. The tech lead decided each one on 2026-12-21; the "Decision" column is binding.
 
-| ID | Proposal | Recommendation |
+| ID | Proposal (from the prototype) | Decision |
 |---|---|---|
-| P-1 | Remove Lombok and devtools; DTOs as Java records | Yes: less magic, easier to explain |
-| P-2 | Availability queries in native SQL with the same `tstzrange && ...` predicate as the constraints | Yes: pre-check and constraint cannot disagree; uses the GiST indexes |
-| P-3 | A small test seam (`BookingAttemptListener`, no-op in production) called just before each insert | Yes: needed for deterministic forced-race tests |
-| P-4 | Natural race test with a simulated ~100 ms pre-insert delay | Yes: without it, the prototype's race test passed even with the constraints removed |
-| P-5 | Tests can use an existing database via `TEST_DB_URL` as well as Testcontainers | Yes: lets tests run where Docker is unavailable |
-| P-6 | JSON (ECS) logs always on, including local runs | Yes, or a `json` profile if you prefer readable local logs |
-| P-7 | `Dockerfile` and an `app` service in `compose.yaml` (ignored by spring-boot-docker-compose) | Yes: reviewers need only Docker |
-| P-8 | Packages `api`, `booking`, `domain`, `observability`, `config` | Yes |
-| P-9 | Error codes: `INVALID_REQUEST`, `START_TIME_NOT_ON_GRID`, `NOT_FOUND`, `NOT_BOOKABLE`, `START_TIME_IN_PAST`, `START_TIME_BEYOND_HORIZON`, `OUTSIDE_OPENING_HOURS`, `APPOINTMENT_ALREADY_CANCELLED`, `APPOINTMENT_ALREADY_STARTED` | Yes |
-| P-10 | Rule for AI tools: do not read or write outside the repository without permission (added to CLAUDE.md) | Yes: the first session copied the PDF from `Downloads` on its own |
+| P-1 | Remove Lombok and devtools; DTOs as Java records | **Changed.** Keep Lombok for entities and DTOs (familiar to the team, easy to explain). No `@Data` on JPA entities (`@Getter`/`@Setter`/`@NoArgsConstructor` only) to avoid `equals`/`hashCode` problems with Hibernate proxies. devtools removed (Docker-first, P-7) |
+| P-2 | Availability queries in native SQL with the same `tstzrange && ...` predicate as the constraints | **Changed.** JPQL by default (`a.startAt < :end AND a.endAt > :start`, equivalent to `[)` overlap). Native SQL only where JPQL cannot express the query, with the reason written next to it. Agreement with the constraints is proven by boundary tests |
+| P-3 | A small test seam (`BookingAttemptListener`, no-op in production) called just before each insert | **Accepted.** Needed for deterministic forced-race tests |
+| P-4 | Natural race test with a simulated ~100 ms pre-insert delay | **Accepted.** Delay injected only in tests, through the P-3 seam; without it the race test passes even with the constraints removed |
+| P-5 | Tests can use an existing database via `TEST_DB_URL` as well as Testcontainers | **Rejected.** Development runs on the tech lead's machine with Docker; Testcontainers only, one way to run tests |
+| P-6 | JSON (ECS) logs always on, including local runs | **Changed.** JSON logs under a `json` profile; readable logs locally; the Docker `app` service enables `json` |
+| P-7 | `Dockerfile` and an `app` service in `compose.yaml` (ignored by spring-boot-docker-compose) | **Accepted, Docker-first.** Multi-stage build so running needs only Docker. Running tests needs JDK 21 + Docker |
+| P-8 | Packages `api`, `booking`, `domain`, `observability`, `config` | **Accepted** (by feature/responsibility) |
+| P-9 | Error codes: `INVALID_REQUEST`, `START_TIME_NOT_ON_GRID`, `NOT_FOUND`, `NOT_BOOKABLE`, `START_TIME_IN_PAST`, `START_TIME_BEYOND_HORIZON`, `OUTSIDE_OPENING_HOURS`, `APPOINTMENT_ALREADY_CANCELLED`, `APPOINTMENT_ALREADY_STARTED` | **Accepted, extended.** Plus the 409 `reasons[]` values from OQ-6/OQ-20: `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, `NO_BAY_AVAILABLE`, `VEHICLE_ALREADY_BOOKED`, `SLOT_TAKEN_CONCURRENTLY`. One enum is the single source of all codes |
+| P-10 | Rule for AI tools: do not read or write outside the repository without permission | **Accepted, extended.** Also: AI tools never commit or push (section 1, rule 6). Both rules in CLAUDE.md |
 
 ## 7. Risks
 
 | Risk | Mitigation |
 |---|---|
+| JPQL pre-check disagreeing with the exclusion constraints (P-2) | Same half-open rule in both; boundary tests (back-to-back accepted, 1-minute overlap refused) at API and SQL level |
 | Boot 4 library mismatch (springdoc, Testcontainers 2, Jackson 3) | Phase 0 spike, time-boxed |
 | Race tests that do not really race | Simulated delay + "a loser was stopped by the database" assertion + mutation check (T3.7) |
 | Opening hours across DST | Rules evaluated in dealership local time; unit test with Europe/London |
