@@ -38,7 +38,12 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - The PDF was not at `docs/challenge/Keyloop_Coding_Challenge.pdf`. Found it at `Downloads/Keyloop Coding Challange.pdf` and copied it there under the expected name.
 - PDF hyperlink targets (the AI tool list) are not reproduced in `brief.md`, only the link text.
 
-**What I changed/rejected:** _(tech lead to fill)_
+**What I changed/rejected:**
+- P-1: rejected "remove Lombok, use records"; kept Lombok (team familiarity), but no @Data on entities.
+- P-2: rejected native SQL by default; JPQL first, native only when JPQL cannot express it.
+- P-5: rejected TEST_DB_URL. The AI proposed it because its own sandbox had no Docker, not for the project.
+- P-6: JSON logs only under a `json` profile, readable logs locally.
+- Added a rule: the AI never commits or pushes; I commit under my name. Exceptions only when I ask explicitly, through a PR I review.
 
 **Decisions made:** none
 
@@ -85,3 +90,33 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **What I changed/rejected:** _(tech lead to fill)_ e.g. P-1 kept Lombok instead of records; P-2 JPQL instead of native SQL; P-5 rejected; P-6 `json` profile; new rule that the AI never commits.
 
 **Decisions made:** P-1 to P-10 (plan section 6).
+
+---
+
+## 2026-12-21: Phase 0 dependency spike (issue #3)
+**Tool / model:** Claude on claude.ai (Claude Opus 5.5), in its cloud workspace (JDK 21, Docker, PostgreSQL 16). Docker Hub was blocked at first; the tech lead allowed its hosts during the session.
+
+**Delegated:** Implement Phase 0 exactly as the approved plan in issue #3; show real command output; hand over files. The tech lead later asked the AI to commit it under the tech lead's name and open a PR for review.
+
+**AI produced:** `pom.xml` (Boot 4 starters, springdoc 3.3.0, Testcontainers 2; devtools removed), `compose.yaml` (`postgres:16-alpine`), `application.properties` (`ddl-auto=validate`, `open-in-view=false`, actuator exposure), `db/migration/.gitkeep`, `TestcontainersConfiguration`, `AbstractIntegrationTest`, context test asserting PostgreSQL 16; `mvnw` made executable; CLAUDE.md "Current repo state" updated.
+
+**AI's own verification:**
+- `./mvnw -DskipTests verify`: BUILD SUCCESS (main and test code compile).
+- `./mvnw spring-boot:run` against a local PostgreSQL 16.15 with the compose credentials (compose support disabled for that run): started in 3.2 s; `/actuator/health` UP incl. `db`; `/v3/api-docs` 200 (OpenAPI 3.1.0); `/actuator/prometheus` serves metrics; Flyway connected ("No migrations found", expected before Phase 1).
+- Resolved versions (`dependency:tree`): springdoc 3.3.0 (built on Boot 4.2.0), Testcontainers 2.0.5, Jackson 3.1.9 (`tools.jackson`), Flyway 12.11.0, PostgreSQL driver 42.7.15.
+- After the tech lead allowed Docker Hub hosts in the AI's workspace: `./mvnw verify` with tests: `Tests run: 1, Failures: 0, Errors: 0` on a Testcontainers `postgres:16-alpine` container, BUILD SUCCESS.
+- `./mvnw spring-boot:run` with compose support: Spring started the `postgres` service from `compose.yaml` (healthy), `/actuator/health` UP with `db` PostgreSQL.
+
+**Not verified by the AI:** nothing in the Phase 0 exit criteria. The tech lead still runs `./mvnw verify` on their own machine before committing.
+
+**Issues / surprises:**
+- `mvnw` was committed without the executable bit (git mode 100644): `./mvnw` failed with "Permission denied" on Linux. Fixed with `git update-index --chmod=+x mvnw`.
+- The AI first gave a wrong Docker Hub blob host name (`production.cloudflare.docker.com` instead of `production.cloudfront.docker.com`), which cost one round trip.
+- Running tests without Docker would have been easy with an external test database, but that is P-5, which was rejected; the AI did not reintroduce it.
+
+**What I changed/rejected:**
+- Ran the spike in the AI's cloud workspace instead of locally; allowed the Docker Hub hosts so it could run Testcontainers.
+- Stopped the AI from starting the Phase 1 schema before Phase 0 was committed and merged (phase gate).
+- Asked for C4 + Mermaid architecture docs, updated every phase, as the base for full-flow tests.
+
+**Decisions made:** none (implements OQ-25, OQ-26, P-1, P-5).

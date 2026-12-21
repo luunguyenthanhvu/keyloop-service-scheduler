@@ -25,8 +25,9 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - **Never commit or push.** Hand over the changed files, a per-file changelog and a suggested commit message with REQ/OQ IDs. The tech lead reviews, runs `./mvnw verify` and commits.
 
 ## Current repo state (facts, not decisions)
-- Spring Initializr scaffold: Java 21, Maven wrapper, **Spring Boot 4.2.1** parent, Lombok, devtools, `spring-boot-docker-compose`.
-- No web, persistence or database dependencies yet. `compose.yaml` has no services.
+- Java 21, Maven wrapper (executable), **Spring Boot 4.2.1** parent, Lombok, `spring-boot-docker-compose`; devtools removed (P-1).
+- Phase 0 dependencies in place: webmvc, validation, data-jpa, flyway (+ PostgreSQL module), PostgreSQL driver, actuator, Prometheus registry, springdoc 3.3.0; tests: Testcontainers 2 PostgreSQL.
+- `compose.yaml`: `postgres` service (`postgres:16-alpine`, db/user/password `scheduler`). No Flyway migrations yet (Phase 1).
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
 ## Agreed decisions
