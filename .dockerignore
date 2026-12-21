@@ -1,0 +1,10 @@
+# Keep the build context small and free of local state.
+.git
+.idea
+.vscode
+target
+docs
+HELP.md
+*.iml
+compose.yaml
+Dockerfile

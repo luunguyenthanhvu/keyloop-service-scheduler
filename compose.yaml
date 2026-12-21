@@ -1,3 +1,9 @@
+# Docker-first (P-7): only Docker is needed.
+#   Run the app (demo data):  docker compose up --build      -> http://localhost:8080
+#   Stop and reset the data:  docker compose down -v         (next run starts from a clean database + seed)
+#   Run all tests:            docker compose run --rm test
+# Local development with a JDK (./mvnw spring-boot:run) starts only `postgres`
+# (spring.docker.compose.start.arguments in application.properties).
 services:
   postgres:
     image: postgres:16-alpine
@@ -14,6 +20,43 @@ services:
       retries: 10
     volumes:
       - postgres-data:/var/lib/postgresql/data
+
+  app:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/scheduler
+      SPRING_DATASOURCE_USERNAME: scheduler
+      SPRING_DATASOURCE_PASSWORD: scheduler
+      # The container has no Docker CLI; never let Spring try to manage compose from inside it.
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+    ports:
+      - "8080:8080"
+    labels:
+      # Ignored by spring-boot-docker-compose when it reads this file for local runs.
+      org.springframework.boot.ignore: "true"
+
+  test:
+    # Not started by `docker compose up`; run with `docker compose run --rm test`.
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    volumes:
+      # Testcontainers starts sibling containers on the host daemon (Docker Desktop or Linux).
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      # Sibling containers publish ports on the host, so reach them through the host gateway.
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    labels:
+      org.springframework.boot.ignore: "true"
 
 volumes:
   postgres-data:
