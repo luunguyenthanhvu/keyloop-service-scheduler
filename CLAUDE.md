@@ -35,6 +35,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - Phase 0 dependencies in place: webmvc, validation, data-jpa, flyway (+ PostgreSQL module), PostgreSQL driver, actuator, Prometheus registry, springdoc 3.3.0; tests: Testcontainers 2 PostgreSQL.
 - `compose.yaml`: `postgres` (`postgres:16-alpine`, db/user/password `scheduler`), `app` (built from `Dockerfile`, profile `demo`, port 8080) and `test` (compose profile `test`, runs `./mvnw verify`). Run: `docker compose up --build`; reset: `docker compose down -v`; tests: `docker compose run --rm test`.
 - Flyway: schema `db/migration/V1__schema.sql`; demo data `db/seed/V100__demo_data.sql`, loaded only with the `demo` profile (`application-demo.properties`). JPA entities and repositories in `domain` (`ddl-auto=validate`).
+- Test dependency ArchUnit 1.5.1 (P-11). Package skeleton (`booking/web`, `booking/service`, `common/*`) exists as `package-info.java` only until Phase 2 fills it.
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
 ## Agreed decisions
@@ -67,16 +68,33 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [OQ-26] Spring Boot latest stable 4.x (not 4.0); 45-minute dependency spike first (2026-12-21)
 
 ## Agreed implementation choices (plan section 6)
-- [P-1] Keep Lombok (entities and DTOs); no `@Data` on entities; remove devtools (2026-12-21)
+- [P-1] Keep Lombok on entities; no `@Data` on entities; remove devtools (2026-12-21). Revised: DTOs are Java records (2026-12-21, Phase 2)
 - [P-2] JPQL overlap `startAt < :end AND endAt > :start`; native SQL only when JPQL cannot express it, reason written next to it (2026-12-21)
 - [P-3] `BookingAttemptListener` test seam, no-op in production (2026-12-21)
 - [P-4] Natural race test with ~100 ms pre-insert delay, test-only via P-3 (2026-12-21)
 - [P-5] REJECTED: no `TEST_DB_URL`; Testcontainers only (2026-12-21)
 - [P-6] JSON logs under `json` profile; on in Docker (2026-12-21)
 - [P-7] Docker-only: `docker compose up --build` runs app (profile `demo`) + postgres; `docker compose down -v` after each run; `docker compose run --rm test` runs `./mvnw verify`; local JDK optional (revised 2026-12-21)
-- [P-8] Packages `api`, `booking`, `domain`, `observability`, `config` (2026-12-21)
+- [P-8] REVISED: hybrid package-by-feature, see "Package structure" below; was `api`, `booking`, `domain`, `observability`, `config` (2026-12-21, Phase 2)
 - [P-9] One error-code enum incl. 409 reasons from OQ-6/OQ-20 (2026-12-21)
 - [P-10] Stay inside the repo; AI never commits or pushes (2026-12-21)
+- [P-11] ArchUnit `ArchitectureTest` (test scope) guards the package rules (2026-12-21, Phase 2)
+
+## Package structure (P-8 revised, P-11)
+Base package `vuluu.com.keyloopservicescheduler` (unchanged).
+```
+booking/web/          controllers + dto/ (request/response records); validation with jakarta.validation
+booking/service/      services, BookingRules, AvailabilityChecker, CandidateOrdering, entity<->DTO mappers
+domain/               JPA entities + Spring Data repositories, shared by all features
+common/config/        Spring config (Clock bean, ...)
+common/error/         ErrorCode (single enum, P-9), business exceptions, one @RestControllerAdvice (RFC 9457 + code)
+common/observability/ request id, logging, metrics (Phase 5)
+```
+- DTOs are `record`s. Entities never leave `booking/service`; services return DTOs. Mappers are hand-written (no MapStruct) and live in `booking/service`.
+- `booking/web` must not depend on `domain`; `domain` must not depend on `booking`. Enforced by `ArchitectureTest`.
+- Time-based rules take an injected `Clock`, never `Instant.now()`.
+- New features follow the same shape (`<feature>/web`, `<feature>/service`); create only the layers a feature needs.
+- Flows F1..F5 are defined in [docs/plan.md](docs/plan.md) section 1, rule 9.
 
 Implementation plan: [docs/plan.md](docs/plan.md). Work proceeds one phase at a time; each phase is reviewed by the tech lead before the next starts.
 
