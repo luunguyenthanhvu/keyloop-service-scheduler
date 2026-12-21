@@ -122,7 +122,7 @@ The "Tested" column names the constraints covered by `SchemaConstraintsTest`, wh
 
 ## Rules the database does not enforce
 
-The application checks these in Phase 2. They are listed here so nobody assumes the schema covers them:
+The application checks these (Phase 2: `booking/service/BookingRules`, `AvailabilityChecker`, `BookingService`; tests in `BookingRulesTest`, `AppointmentApiIT`). They are listed here so nobody assumes the schema covers them:
 - The technician holds the service type's required skill (OQ-9).
 - The bay type equals the service type's required bay type (OQ-10).
 - The appointment fits inside one opening interval of its dealership (OQ-3).

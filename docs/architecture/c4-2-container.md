@@ -24,6 +24,6 @@ C4Container
 
 Notes:
 - "Scheduler API" and "Actuator endpoints" run in **one** JVM process (one deployable). They are drawn apart only because they have different consumers.
-- Packages inside the API (P-8: `api`, `booking`, `domain`, `observability`, `config`) belong to a level-3 diagram, drawn when Phase 2 creates them.
+- Packages inside the API (P-8 revised 2026-12-21: `booking/web`, `booking/service`, `domain`, `common/config`, `common/error`, `common/observability`) are drawn in the level-3 diagram [c4-3-component.md](c4-3-component.md).
 - Packaging (P-7, revised): `Dockerfile` stages `build` -> `runtime` produce the `app` image (JRE 21, non-root). `docker compose up --build` starts `postgres` and `app`; `docker compose down -v` removes the data volume. The `test` stage/service runs `./mvnw verify` and is a build-time tool, not a runtime container, so it is not drawn.
 - Mermaid's C4 support is marked experimental. If it does not render on GitHub, replace it with a `flowchart` holding the same boxes and record why here.

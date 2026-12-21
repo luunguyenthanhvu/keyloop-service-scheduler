@@ -18,6 +18,12 @@
 6. **Commits.** AI tools never commit or push. They hand over the changed files, a per-file changelog and a suggested commit message (with REQ/OQ IDs). The tech lead reviews, runs `./mvnw verify` and commits under their own name.
 7. **Tracking.** Each phase has a GitHub issue (#2 plan approval, #3 to #10 for Phases 0 to 7); the PR closes it.
 8. **Architecture docs** ([architecture/](architecture/)). (a) Agents read `docs/architecture/` before writing code. (b) A PR that changes structure (tables, keys, constraints, containers, packages) or a flow updates the affected diagram in the same PR. (c) Flows F1..F5 each get a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow, and exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step.
+9. **Flows F1..F5** (defined 2026-12-21, tech lead Q8):
+   - **F1 Create booking** (Phase 2): `POST /api/v1/appointments`, validation, rules, availability check, insert, `201` + `Location`; then `GET` by id.
+   - **F2 Lost race and retry** (Phase 3): exclusion violation 23P01, constraint name, replace the clashing resource, max 3 attempts.
+   - **F3 Cancel** (Phase 4): `POST /api/v1/appointments/{id}/cancel`.
+   - **F4 Day availability** (Phase 4): `GET /api/v1/dealerships/{id}/availability`.
+   - **F5 Suggested start times** (Phase 4): `suggestedStartTimes` in the 409 body.
 
 Priority labels: **MUST** (required by the brief or for correctness), **SHOULD** (agreed, do after all MUSTs), **NICE** (only if time remains).
 
@@ -162,14 +168,15 @@ These came from the prototype branch. The tech lead decided each one on 2026-12-
 
 | ID | Proposal (from the prototype) | Decision |
 |---|---|---|
-| P-1 | Remove Lombok and devtools; DTOs as Java records | **Changed.** Keep Lombok for entities and DTOs (familiar to the team, easy to explain). No `@Data` on JPA entities (`@Getter`/`@Setter`/`@NoArgsConstructor` only) to avoid `equals`/`hashCode` problems with Hibernate proxies. devtools removed (Docker-first, P-7) |
+| P-1 | Remove Lombok and devtools; DTOs as Java records | **Changed.** Keep Lombok for entities (familiar to the team, easy to explain). No `@Data` on JPA entities (`@Getter`/`@Setter`/`@NoArgsConstructor` only) to avoid `equals`/`hashCode` problems with Hibernate proxies. devtools removed (Docker-first, P-7). **Revised 2026-12-21 (Phase 2, Q3): request/response DTOs are Java `record`s**, no Lombok on DTOs |
 | P-2 | Availability queries in native SQL with the same `tstzrange && ...` predicate as the constraints | **Changed.** JPQL by default (`a.startAt < :end AND a.endAt > :start`, equivalent to `[)` overlap). Native SQL only where JPQL cannot express the query, with the reason written next to it. Agreement with the constraints is proven by boundary tests |
 | P-3 | A small test seam (`BookingAttemptListener`, no-op in production) called just before each insert | **Accepted.** Needed for deterministic forced-race tests |
 | P-4 | Natural race test with a simulated ~100 ms pre-insert delay | **Accepted.** Delay injected only in tests, through the P-3 seam; without it the race test passes even with the constraints removed |
 | P-5 | Tests can use an existing database via `TEST_DB_URL` as well as Testcontainers | **Rejected.** Development runs on the tech lead's machine with Docker; Testcontainers only, one way to run tests |
 | P-6 | JSON (ECS) logs always on, including local runs | **Changed.** JSON logs under a `json` profile; readable logs locally; the Docker `app` service enables `json` |
 | P-7 | `Dockerfile` and an `app` service in `compose.yaml` (ignored by spring-boot-docker-compose) | **Accepted, Docker-first; revised 2026-12-21: tests too.** Only Docker is needed to run **and** to test. `docker compose up --build` runs `postgres` + `app` (profile `demo`); `docker compose down -v` after each run resets the data (also avoids the V100/V2 risk in section 7). `docker compose run --rm test` runs `./mvnw verify` in a JDK 21 container; Testcontainers reaches the host daemon through the mounted Docker socket and `host.docker.internal`. A local JDK 21 remains optional for development: `./mvnw spring-boot:run` starts only `postgres` (`spring.docker.compose.start.arguments`) |
-| P-8 | Packages `api`, `booking`, `domain`, `observability`, `config` | **Accepted** (by feature/responsibility) |
+| P-8 | Packages `api`, `booking`, `domain`, `observability`, `config` | **Accepted** (by feature/responsibility). **Revised 2026-12-21 (Phase 2, Q1): hybrid package-by-feature.** `api` -> `booking/web` (controllers, `dto` records); `booking/service` (services, rules, availability, hand-written entity<->DTO mappers); `domain` stays shared (entities + repositories, used by every feature); `config` -> `common/config`; error model in `common/error`; `observability` -> `common/observability`. Base package unchanged. Entities are not split per feature: `Appointment` references all of them, so per-feature domain packages would only add cross-imports. Entities never leave `booking/service` |
+| P-11 | ArchUnit test for the package rules (added 2026-12-21, Phase 2, Q4) | **Accepted.** `archunit-junit5` test scope; `ArchitectureTest`: `booking.web` does not depend on `domain` (mappers therefore live in `booking.service`, option b); `domain` does not depend on `booking` |
 | P-9 | Error codes: `INVALID_REQUEST`, `START_TIME_NOT_ON_GRID`, `NOT_FOUND`, `NOT_BOOKABLE`, `START_TIME_IN_PAST`, `START_TIME_BEYOND_HORIZON`, `OUTSIDE_OPENING_HOURS`, `APPOINTMENT_ALREADY_CANCELLED`, `APPOINTMENT_ALREADY_STARTED` | **Accepted, extended.** Plus the 409 `reasons[]` values from OQ-6/OQ-20: `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, `NO_BAY_AVAILABLE`, `VEHICLE_ALREADY_BOOKED`, `SLOT_TAKEN_CONCURRENTLY`. One enum is the single source of all codes |
 | P-10 | Rule for AI tools: do not read or write outside the repository without permission | **Accepted, extended.** Also: AI tools never commit or push (section 1, rule 6). Both rules in CLAUDE.md |
 

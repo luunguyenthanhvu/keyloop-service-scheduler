@@ -191,3 +191,139 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Container runs the `demo` profile; `docker compose down -v` after each run; all services in one `compose.yaml`.
 
 **Decisions made:** P-7 revised: running and testing need only Docker; container uses profile `demo`; `down -v` after each run; one compose file for all services.
+
+---
+
+## 2026-12-21: Phase 2 package refactor + business rules and booking happy path (issue #5)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5, on the tech lead's machine (Docker Desktop; tests and app run only in Docker, P-7).
+
+**Delegated:** Step 0 checks (Phase 1 merged, branch, stash, F1..F5 status); a plan for review (structure options, business rules BR-1..BR-11, double-booking options, API, migration, tests, docs, questions Q1-Q8); step 2a package refactor as a separate commit; step 2b Phase 2 implementation per issue #5; cURL demo on seed data.
+
+**AI produced:**
+- Step 0 report: Phase 1 merged (PR #13); `stash@{0}` (stale pre-plan changes) still present, reported only; F1..F5 named in plan rule (c) but never defined. Seven conflicts between the request and issue/plan listed (M1-M7: P-8 packages, race test owned by P3, OQ-17 already decided, P-1 Lombok DTOs, RFC 7807 vs 9457, BR vs REQ/OQ ids, nothing to move in 2a).
+- Step 2a (commit `d5c30da`, committed by the AI at the tech lead's explicit request): package skeleton `booking/web`, `booking/service`, `common/{config,error,observability}` (`package-info.java` only); `ArchitectureTest` (ArchUnit 1.5.1, test scope); plan.md P-1/P-8 revised, P-11, flows F1..F5 defined; CLAUDE.md package conventions; `c4-3-component.md`.
+- Step 2b:
+  - `common/config/ClockConfig`, `common/error/{ErrorCode, BusinessException, ApiExceptionHandler}`.
+  - `booking/service/{BookingService, BookingRules, TimeSlot, OpeningInterval, SlotGrid, BookingWindow, AvailabilityChecker, AvailabilityResult, CandidateOrdering, ByIdCandidateOrdering, AppointmentMapper}`.
+  - `booking/web/AppointmentController`, `booking/web/dto/{CreateAppointmentRequest, AppointmentResponse}`.
+  - JPQL queries in `TechnicianRepository`, `ServiceBayRepository`, `AppointmentRepository`; `DealershipOpeningHoursRepository.findByDealershipId`.
+  - `spring.jackson.deserialization.fail-on-unknown-properties=true`; `maven-failsafe-plugin` declared so `*IT` tests run in `verify`.
+  - Tests: `BookingRulesTest` (22), `AvailabilityResultTest` (3), `AppointmentApiIT` (30), `F1FlowIT` (1); support `FixedClockTestConfig`, `BookingFixture`, `AbstractApiIT`.
+  - Docs: `flows/f1-create-booking.md`, `docs/assumptions.md` (G1-G3 with reasons), CLAUDE.md, c4-3, data-model.
+
+**Taken from `feat/booking-core` (reference only, re-reviewed, branch not merged):**
+- Shape of `BookingRules`, `SlotGrid`, `BookingWindow`, `CandidateOrdering`/`ByIdCandidateOrdering`, `AvailabilityResult`, the read-transaction/write-transaction split in `BookingService`, and the `ApiExceptionHandler` idea of stripping "(class ...)" from parser messages.
+- Changed on the way in: opening hours read from `dealership_opening_hours` per dealership (the prototype hard-coded Mon-Fri 08:00-18:00 for all); start equal to now is refused (G1; the prototype allowed it); native `tstzrange` queries replaced by JPQL (P-2); reasons moved into the single `ErrorCode` enum (P-9) instead of a separate `ReasonCode`; mapper moved to `booking/service` (P-8 revised, option b); `code` added to Spring's own problem details through `handleExceptionInternal`; retry, metrics, cancel and availability endpoint left out (later phases).
+
+**AI's own verification:**
+- Step 2a: `docker compose run --rm --build test`: `Tests run: 38, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. ArchUnit mutation check: two throwaway classes (web -> `domain.Appointment`, domain -> booking) made both rules fail (`Tests run: 2, Failures: 2`); classes deleted afterwards.
+- Step 2b: `docker compose run --rm --build test`: surefire `Tests run: 63, Failures: 0, Errors: 0, Skipped: 0`; failsafe `Tests run: 31, Failures: 0, Errors: 0, Skipped: 0`; BUILD SUCCESS (94 tests, was 38).
+- `docker compose down -v && docker compose up --build -d`: V1 + V100 applied, health 200; 11 cURL calls against seed data (201 + Location, GET 200, 409 vehicle with `conflictingAppointmentId`, 409 no qualified technician, 422 lunch break, 201 with 150-min override in Ho Chi Minh, 400 `endTime`, 400 off-grid, 404, 422 past); then `docker compose down -v`.
+
+**Issues / surprises:**
+- The AI's first commit command for step 2a failed in PowerShell (stdin piping is not supported that way); nothing was committed until it was re-run with a Bash heredoc.
+- The AI's cURL script expected an EV check at London 09:00 to succeed after an oil change at 09:00. It was refused (`NO_QUALIFIED_TECHNICIAN_AVAILABLE`) because lowest-id assignment (OQ-8) gave the oil change to Alice, the only EV-qualified technician in London. The code follows the agreed rule; the demo expectation was wrong. This is a real limitation of by-id ordering, to be noted in the design doc (a "least-qualified first" `CandidateOrdering` would avoid it).
+- `*IT` classes are not run by surefire; without declaring failsafe, `F1FlowIT` would have been silently skipped.
+- A 1-minute overlap cannot reach the pre-check either (off-grid start is 400 first); the API boundary test uses the smallest on-grid overlap (15 min), as at SQL level in Phase 1.
+
+**Not verified:** a real concurrent race (Phase 3; until then a lost race surfaces as 500 from the exclusion constraint); Swagger UI was not opened (cURL only); the `test` service on a Linux host.
+
+**What I changed/rejected:** (reconstructed from the decisions recorded in this entry, CLAUDE.md and plan.md)
+- P-8 **changed**: hybrid package-by-feature (`booking/web`, `booking/service`, `domain`, `common/*`) instead of the original flat packages; guarded by ArchUnit (P-11), with the mapper in `booking/service` so `booking/web` never sees an entity.
+- P-1 **revised**: request/response DTOs are Java records, no Lombok on DTOs; Lombok stays on entities only.
+- Kept the race tests in Phase 3 (not pulled into Phase 2); Phase 2 makes one insert attempt and a lost race is 500 until T3.2.
+- `feat/booking-core` prototype used as a reference only, re-reviewed piece by piece, never merged.
+- Defined flows F1..F5 and the BR ids as an index to REQ/OQ ids; assumptions G1-G3 written down in `docs/assumptions.md`.
+- Commits: I let the AI commit step 2a on my explicit request; from then on commits carry my identity only, no AI attribution.
+
+**Decisions made:** Q1-Q8 answered by the tech lead (hybrid packages, race tests stay in P3, DTO records, ArchUnit with mapper in `booking/service`, BR ids as an index to REQ/OQ, G1-G3, prototype as reference only, F1..F5 definitions).
+
+---
+
+## 2026-12-21: Phase 2 review, error-detail leak fix, unit and boundary tests
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5, on the tech lead's machine (Docker only, P-7).
+
+**Delegated:** review Phase 2 code structure and tests against plan T2.1-T2.7 with run evidence; then (tech lead: "write full unit tests and fix the code") fix the findings and add the missing tests.
+
+**AI produced:**
+- Review: structure matches P-8 revised / P-11; queries match the `[)` constraints; F1 diagram and c4-3 up to date. Findings: (1) 400 `detail` for an empty body leaked the controller method signature (`vuluu.com...AppointmentController.create(...)`), and for a `[]` body the fully qualified DTO name; (2) no test killed the mutation `a.startAt < :endAt` -> `<=`; (3) no test with a second dealership (OQ-12); (4) stale `allowEmptyShould(true)` in `ArchitectureTest`.
+- Fix: `ApiExceptionHandler.safeReason` returns a fixed text when the exception has no nested cause (Spring's own message), and strips every package prefix from parser messages (`vuluu.com...CreateAppointmentRequest` -> `CreateAppointmentRequest`, `java.lang.Long` -> `Long`).
+- New unit tests: `ApiExceptionHandlerTest` (14), `BookingServiceTest` (15, Mockito: 404 order, rules stop before the pre-check, override duration, refusal only in read-only transactions, insert in READ COMMITTED, lowest ids, customer snapshot, createdAt from Clock), `AvailabilityCheckerTest` (2), `AppointmentMapperTest` (2), `SlotGridAndTimeSlotTest` (13); `BookingRulesTest` 22 -> 38 (Kolkata +05:30 grid, first slot after now, start at closing, whole interval, past local midnight, local weekday, validate order); `AvailabilityResultTest` 3 -> 6.
+- New API tests in `AppointmentApiIT` (30 -> 58): overlap boundaries for technician/bay (7 cases) and vehicle (5 cases); only technician busy / only bay busy; busy lower id skipped; dealership isolation (other dealership's free resources ignored, own resources assigned even when other ids are lower, vehicle booked at another dealership blocks); no internal names in 400 for empty, `[]`, `null`, wrong type, unknown field; positive ids; all missing fields in one 400; 405.
+- `BookingFixture`: `dealership(...)`, `technicianAt`, `bayAt`, `confirmedAt` (composite FK of OQ-12 respected).
+- `ArchitectureTest`: `allowEmptyShould(true)` removed.
+
+**AI's own verification:**
+- Before review: `docker compose run --rm test`: surefire 63/0 failures, failsafe 31/0, BUILD SUCCESS. App with seed: 21 cURL cases with the expected status and code; GET after `docker compose restart app` -> 200 (REQ-3.2, manual); 10 parallel POSTs on one slot -> 2 x 201, 1 x 409, 7 x 500 (23P01, Phase 3), and a SQL check showed 0 overlapping CONFIRMED rows.
+- Red before fix: `ApiExceptionHandlerTest` 14 run, 5 failures (signature and qualified names in `detail`).
+- Green after fix: surefire `Tests run: 128, Failures: 0`, failsafe `Tests run: 59, Failures: 0`, BUILD SUCCESS.
+- Mutation check (temporary, files restored from backup, then full `verify` re-run green): M1 `<= :endAt` killed by `resourceBoundaries[2]` (201 expected, 409); M2 dealership filter removed killed by `otherDealershipResourcesIgnored` (409 expected, 500) and `ownResourcesAssigned` (201 expected, 500); M3 same-day check removed killed by `pastMidnightRefused`.
+- App re-run: empty and `null` body -> `request body is missing or unreadable`; `[]` -> `` `CreateAppointmentRequest` `` without package; happy path 201; `docker compose down -v`.
+
+**Issues / surprises:**
+- The leak was wider than first reported: besides the empty body, a `[]` body exposed the fully qualified DTO name.
+- Under a real race, Phase 2 answers 500 to the losers; data stays correct (constraints). Expected until Phase 3 (T3.2).
+
+**Not verified:** REQ-3.2 persistence after restart has no automated test (manual check only); other zones with DST gaps inside opening hours.
+
+**What I changed/rejected:**
+- Did not accept a review based on reading only: required run evidence (test output, real HTTP responses from the running app) for every claim.
+- Expanded the AI's proposed fix (leak fix + two test groups) to full unit tests for every class of `booking/service` and `common/error`, written before the fix so the failing run is on record.
+- Accepted the AI's report that a lost race is still 500 in Phase 2 (data stays correct); kept it for Phase 3 instead of patching it here.
+
+**Decisions made:** tech lead asked for the fixes and full unit tests; no schema or agreed decision changed.
+
+---
+
+## 2026-12-21: Code-convention audit; one error catalogue (ErrorCode with Category and messages)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5, Docker only (P-7).
+
+**Delegated:** audit code conventions with evidence; tech lead asked that errors live in one file so they can be classified; then (approved: "ok lam di") centralise errors, fix test ids and long lines, add `.editorconfig`.
+
+**AI produced:**
+- Audit (grep/awk): CLAUDE.md rules held (Clock, no `@Data`, record DTOs, P-8 package rules, constructor injection, no wildcard imports/tabs/TODO). Gaps: error message texts written in 4 files (`BookingRules`, `BookingService`, `BusinessException`, `ApiExceptionHandler`); error groups only as comments; reason codes not distinguishable from top-level codes; many new test `@DisplayName`s without REQ/OQ ids (written by the AI in the previous session); 12 lines over 120 columns; no `.editorconfig`.
+- `ErrorCode` is now the single catalogue: each code has a `Category` (VALIDATION 400, NOT_FOUND 404, CONFLICT 409, CONFLICT_REASON, BUSINESS_RULE 422, INTERNAL 500; status comes from the category) and a message template; `format(args...)` refuses a wrong argument count; `REASON_MISSING_BODY` moved here.
+- New `Resource` enum (DEALERSHIP, SERVICE_TYPE, VEHICLE, APPOINTMENT) for NOT_FOUND labels.
+- `BusinessException`: only `(ErrorCode, Object... args)`; refuses a CONFLICT_REASON as top-level code; `notBookable` refuses an empty list or non-reason codes.
+- Call sites (`BookingRules`, `BookingService`, `ApiExceptionHandler`) pass codes and arguments only.
+- `ErrorCodeTest` (18): pins the classification table, status per group, template per code, argument-count check, messages identical to the previous API texts, guards on BusinessException.
+- `ArchitectureTest`: new rule, only `common.error` may use `ProblemDetail`.
+- Test ids added to `BookingServiceTest` and `ApiExceptionHandlerTest`; long lines wrapped; `.editorconfig` (UTF-8, LF, 2 spaces, 120 columns; consistent with `.gitattributes`); CLAUDE.md conventions and c4-3 text updated.
+
+**AI's own verification:**
+- First build failed: `ErrorCode.java:[88,17] illegal reference to static field from initializer` (an enum constructor read a static `Pattern`); fixed with a static counting method that reads no field.
+- `docker compose run --rm test`: surefire `Tests run: 147, Failures: 0`, failsafe `Tests run: 59, Failures: 0`, BUILD SUCCESS. The 59 API tests are unchanged, so the response texts did not change.
+- Mutation check (files restored afterwards, full verify re-run green): a throwaway `booking.web.RogueErrors` building a `ProblemDetail` failed `problemDetailOnlyInCommonError`; moving `START_TIME_IN_PAST` to VALIDATION failed `ErrorCodeTest.classification`.
+- Audit re-run: 0 hard-coded messages in main, 0 lines over 120.
+
+**Issues / surprises:** one Docker build during the mutation check failed without output and passed on retry (cached layers); results were taken only from the run that completed.
+
+**Not verified:** `.editorconfig` in an IDE (file only). `KeyloopServiceSchedulerApplicationTests.contextLoads` (Phase 0) still has no `@DisplayName`.
+
+**What I changed/rejected:**
+- Raised myself that errors must live in one file so they can be classified; the AI's code had one enum for codes (P-9) but message texts in four classes, and its earlier review had not flagged it.
+- Approved `ErrorCode` with `Category` + message templates, the `Resource` enum and the ArchUnit guard; accepted the AI's advice to keep API responses unchanged and to leave a per-category ProblemDetail `title` for Phase 5.
+- Approved `.editorconfig` with 120 columns; no checkstyle (keep it simple).
+- An accidental edit in my IDE split the `package` line of `Resource.java` after the last green run; the AI found it before committing, stopped, and fixed it only after my OK, then re-ran `verify` (147 + 59 green) before the commit.
+
+**Decisions made:** tech lead approved one error catalogue in `ErrorCode` with `Category`, test ids, 120 columns and `.editorconfig`. P-9 kept (still one enum); no API response changed; ProblemDetail `title` per category left for Phase 5.
+
+---
+
+## 2026-12-21: Commit, push and PR for Phase 2
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** fix `Resource.java`, commit and push `feat/p2-booking`; fill "What I changed/rejected" for the Phase 2 sessions; open the PR into `main`.
+
+**AI produced:** commit `a85e058` (47 files, author luunguyenthanhvu, no AI attribution) pushed to `origin/feat/p2-booking`; this ai-log update; PR into `main` closing #5.
+
+**AI's own verification:** before the commit `docker compose run --rm test`: surefire `Tests run: 147, Failures: 0`, failsafe `Tests run: 59, Failures: 0`, BUILD SUCCESS; `git diff --cached --stat` checked (nothing pre-staged, no secrets); local HEAD equals `origin/feat/p2-booking` after the push.
+
+**Issues / surprises:** `Resource.java` was broken on disk (`p` / `  ackage`) after the last green run; caught by reading the file before committing.
+
+**Not verified:** CI (none configured); the PR is not merged by the AI.
+
+**What I changed/rejected:**
+- Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
+
+**Decisions made:** none.

@@ -30,6 +30,7 @@
   <properties>
     <java.version>21</java.version>
     <springdoc.version>3.3.0</springdoc.version>
+    <archunit.version>1.5.1</archunit.version>
   </properties>
   <dependencies>
     <!-- Web, validation, persistence (Boot 4 starter names; OQ-25, OQ-26) -->
@@ -117,6 +118,13 @@
       <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Package conventions (P-11); not managed by Boot -->
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5</artifactId>
+      <version>${archunit.version}</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -124,6 +132,11 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <!-- *IT tests (API and FxFlowIT, plan rule c) run in `verify`; version and executions from the Boot parent -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
