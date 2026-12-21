@@ -228,8 +228,13 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** a real concurrent race (Phase 3; until then a lost race surfaces as 500 from the exclusion constraint); Swagger UI was not opened (cURL only); the `test` service on a Linux host.
 
-**What I changed/rejected:**
-- 
+**What I changed/rejected:** (reconstructed from the decisions recorded in this entry, CLAUDE.md and plan.md)
+- P-8 **changed**: hybrid package-by-feature (`booking/web`, `booking/service`, `domain`, `common/*`) instead of the original flat packages; guarded by ArchUnit (P-11), with the mapper in `booking/service` so `booking/web` never sees an entity.
+- P-1 **revised**: request/response DTOs are Java records, no Lombok on DTOs; Lombok stays on entities only.
+- Kept the race tests in Phase 3 (not pulled into Phase 2); Phase 2 makes one insert attempt and a lost race is 500 until T3.2.
+- `feat/booking-core` prototype used as a reference only, re-reviewed piece by piece, never merged.
+- Defined flows F1..F5 and the BR ids as an index to REQ/OQ ids; assumptions G1-G3 written down in `docs/assumptions.md`.
+- Commits: I let the AI commit step 2a on my explicit request; from then on commits carry my identity only, no AI attribution.
 
 **Decisions made:** Q1-Q8 answered by the tech lead (hybrid packages, race tests stay in P3, DTO records, ArchUnit with mapper in `booking/service`, BR ids as an index to REQ/OQ, G1-G3, prototype as reference only, F1..F5 definitions).
 
@@ -262,7 +267,9 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **Not verified:** REQ-3.2 persistence after restart has no automated test (manual check only); other zones with DST gaps inside opening hours.
 
 **What I changed/rejected:**
-- 
+- Did not accept a review based on reading only: required run evidence (test output, real HTTP responses from the running app) for every claim.
+- Expanded the AI's proposed fix (leak fix + two test groups) to full unit tests for every class of `booking/service` and `common/error`, written before the fix so the failing run is on record.
+- Accepted the AI's report that a lost race is still 500 in Phase 2 (data stays correct); kept it for Phase 3 instead of patching it here.
 
 **Decisions made:** tech lead asked for the fixes and full unit tests; no schema or agreed decision changed.
 
@@ -294,6 +301,29 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **Not verified:** `.editorconfig` in an IDE (file only). `KeyloopServiceSchedulerApplicationTests.contextLoads` (Phase 0) still has no `@DisplayName`.
 
 **What I changed/rejected:**
-- 
+- Raised myself that errors must live in one file so they can be classified; the AI's code had one enum for codes (P-9) but message texts in four classes, and its earlier review had not flagged it.
+- Approved `ErrorCode` with `Category` + message templates, the `Resource` enum and the ArchUnit guard; accepted the AI's advice to keep API responses unchanged and to leave a per-category ProblemDetail `title` for Phase 5.
+- Approved `.editorconfig` with 120 columns; no checkstyle (keep it simple).
+- An accidental edit in my IDE split the `package` line of `Resource.java` after the last green run; the AI found it before committing, stopped, and fixed it only after my OK, then re-ran `verify` (147 + 59 green) before the commit.
 
 **Decisions made:** tech lead approved one error catalogue in `ErrorCode` with `Category`, test ids, 120 columns and `.editorconfig`. P-9 kept (still one enum); no API response changed; ProblemDetail `title` per category left for Phase 5.
+
+---
+
+## 2026-12-21: Commit, push and PR for Phase 2
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** fix `Resource.java`, commit and push `feat/p2-booking`; fill "What I changed/rejected" for the Phase 2 sessions; open the PR into `main`.
+
+**AI produced:** commit `a85e058` (47 files, author luunguyenthanhvu, no AI attribution) pushed to `origin/feat/p2-booking`; this ai-log update; PR into `main` closing #5.
+
+**AI's own verification:** before the commit `docker compose run --rm test`: surefire `Tests run: 147, Failures: 0`, failsafe `Tests run: 59, Failures: 0`, BUILD SUCCESS; `git diff --cached --stat` checked (nothing pre-staged, no secrets); local HEAD equals `origin/feat/p2-booking` after the push.
+
+**Issues / surprises:** `Resource.java` was broken on disk (`p` / `  ackage`) after the last green run; caught by reading the file before committing.
+
+**Not verified:** CI (none configured); the PR is not merged by the AI.
+
+**What I changed/rejected:**
+- Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
+
+**Decisions made:** none.
