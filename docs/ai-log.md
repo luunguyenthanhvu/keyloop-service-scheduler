@@ -66,7 +66,11 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **AI produced in this step:** decision text in `open-questions.md` and `CLAUDE.md`; `docs/plan.md` (DRAFT).
 
-**What I changed/rejected:** _(tech lead to fill after reviewing the plan)_
+**What I changed/rejected:**
+- Stopped the prototype on `feat/booking-core`: kept only as an unreviewed reference, never merged; restarted plan-first, one phase at a time.
+- Revised the reviewed recommendations myself on 2026-12-21: OQ-3 opening hours per dealership with several intervals per day; OQ-4 per-dealership duration override; OQ-6 suggested start times on refusal; OQ-7 whole-day listing instead of a single-slot check; OQ-2 slot-table model considered and rejected.
+- Accepted the review's corrections listed above (OQ-5, OQ-6, OQ-10, OQ-17, OQ-19, OQ-24, OQ-26).
+- Left OQ-11 provisional (technicians available during opening hours; shifts NICE-TO-HAVE).
 
 ---
 
@@ -87,7 +91,16 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - The AI's first recommendation for P-5 (`TEST_DB_URL`) was driven by its own sandbox lacking Docker, not by the project's needs. Dropped once the tech lead said development happens locally with Docker.
 - Issues created through the Claude GitHub app show a "via Claude" marker; kept as is, consistent with documenting AI use.
 
-**What I changed/rejected:** _(tech lead to fill)_ e.g. P-1 kept Lombok instead of records; P-2 JPQL instead of native SQL; P-5 rejected; P-6 `json` profile; new rule that the AI never commits.
+**What I changed/rejected:** (AI recommended "Yes" for all of P-1 to P-10; see plan.md section 6)
+- P-1 **changed**: kept Lombok instead of records (team familiarity); no `@Data` on entities (Hibernate proxy `equals`/`hashCode`); devtools still removed.
+- P-2 **changed**: JPQL `a.startAt < :end AND a.endAt > :start` instead of native SQL; native only when JPQL cannot express it, with the reason next to it; added a risk row and boundary tests to prove it agrees with the constraints.
+- P-5 **rejected**: no `TEST_DB_URL`; Testcontainers only. The AI proposed it for its own Docker-less sandbox, not for the project.
+- P-6 **changed**: JSON logs only under a `json` profile (on in Docker), readable logs locally.
+- P-7 accepted but made Docker-first (multi-stage build, running needs only Docker).
+- P-9 **extended**: added the 409 reasons `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, `NO_BAY_AVAILABLE`, `VEHICLE_ALREADY_BOOKED`, `SLOT_TAKEN_CONCURRENTLY`; one enum for all codes.
+- P-10 **extended**: AI tools never commit or push (plan ground rule 6); added ground rule 7 (one GitHub issue per phase).
+- Accepted as proposed: P-3, P-4 (delay injected only in tests via P-3), P-8.
+- Granted push access only for creating issues; asked for this one doc change to be committed under my name as a PR I review.
 
 **Decisions made:** P-1 to P-10 (plan section 6).
 
@@ -120,3 +133,61 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Asked for C4 + Mermaid architecture docs, updated every phase, as the base for full-flow tests.
 
 **Decisions made:** none (implements OQ-25, OQ-26, P-1, P-5).
+
+---
+
+## 2026-12-21: Phase 1 schema, seed, domain, SQL tests, architecture docs (issue #4)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5, on the tech lead's machine (Docker Desktop, JDK 21 via `JAVA_HOME` override because the default `JAVA_HOME` is JDK 17).
+
+**Delegated:** Apply fix 3.1 to the tech lead's draft `V1__schema.sql` (grid CHECK without `::bigint`) and nothing else; write the demo seed `V100` (demo profile only); JPA entities and repositories (`ddl-auto=validate`); SQL-level constraint tests asserting SQLSTATE and constraint name; ERD and C4 context/container diagrams in Mermaid; architecture rules (a)-(c) in CLAUDE.md and plan.md; Phase 0 run check on this machine.
+
+**AI produced:**
+- `V1__schema.sql`: only the two grid CHECK lines changed (`diff -u` shown to the tech lead).
+- `db/seed/V100__demo_data.sql` + `application-demo.properties`: 2 dealerships (London Mon-Fri 08:00-17:00; Ho Chi Minh Mon-Sat with lunch break), 3 skills, 4 service types over GENERAL/EV/ALIGNMENT, one duration override, unqualified-for-EV technician and wrong-type bays in each dealership, 4 customers, 5 vehicles; `setval` for every table with explicit ids.
+- `domain` package: 10 entities, 2 enums, `DayOfWeekConverter`, 10 repositories (no queries).
+- `SchemaConstraintsTest` (24 tests) and `DemoSeedTest` (11 tests, `demo` profile).
+- `docs/architecture/data-model.md`, `c4-1-context.md`, `c4-2-container.md`; rules in CLAUDE.md and plan.md section 1; V100/V2 risk in plan.md section 7.
+
+**AI's own verification:**
+- `./mvnw verify`: `Tests run: 36, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. Default test context applied V1 only; `demo` context applied V1 + V100.
+- `./mvnw spring-boot:run -Dspring-boot.run.profiles=demo`: Flyway "Successfully applied 2 migrations ... now at version v100"; `flyway_schema_history` rows `1 V1__schema.sql` and `100 V100__demo_data.sql`, both successful.
+- Phase 0 exit check on this machine: `./mvnw spring-boot:run` (default profile) started; `/actuator/health` 200 UP with `db` UP; `/v3/api-docs` 200; `/actuator/prometheus` serves metrics.
+- The fractional-seconds test also shows that the draft expression (`::bigint`) evaluates to 0 for `09:00:00.4`, i.e. it would have accepted the row.
+
+**Issues / surprises:**
+- Session start: the draft V1 was not in the repository; the AI wrote its own V1 when asked to, then the tech lead supplied the original draft and the AI's version was discarded.
+- The AI's first V1 introduced a new `timerange` type and different constraint names; the tech lead kept the draft's `tsrange` on a fixed date and its names.
+- Uncommitted stale doc changes (pre-plan OQ list dated 2026-12-20, "Not yet decided" line) were on `main`; stashed as `stale pre-plan changes 2026-12-20` on the tech lead's instruction.
+- "1-minute overlap rejected" cannot reach the exclusion constraint: the grid CHECK rejects the off-grid start first. Tested as two cases: smallest on-grid overlap (15 min) -> `appointment_technician_no_overlap`; 1-minute overlap -> `appointment_start_on_grid`.
+- Maven Central reset connections on the first two builds (network); resolved by retrying.
+- Stopping `mvnw spring-boot:run` left the forked app JVM listening on 8080; the AI stopped that JVM by PID after checking its command line.
+- The AI first claimed in `data-model.md` that every listed constraint was tested; corrected to a "Tested" column (several CHECK/UNIQUE rules have no dedicated test).
+
+**What I changed/rejected:**
+- Rejected the AI's own `V1__schema.sql` (new `timerange` type, different constraint names); supplied my draft and kept its `tsrange` on a fixed date and its constraint names.
+- Limited the AI to fix 3.1 on my draft (grid CHECK without `::bigint`) and nothing else.
+- Had the stale uncommitted pre-plan doc changes on `main` stashed (`stale pre-plan changes 2026-12-20`) instead of mixed into this phase.
+- Asked for architecture rules (a)-(c) (read diagrams first, update in the same PR, one `FxFlowIT` per flow) in CLAUDE.md and plan.md.
+- Accepted the "Tested" column in `data-model.md` instead of the AI's first claim that every constraint was tested.
+
+**Decisions made:** bigint identity ids with `setval` after the seed; no custom range type; `appointment_cancelled_at_matches_status` two-way check; UTC-epoch grid check with the offset assumption documented.
+
+### Addendum (same day): Docker-only run and test (P-7 revised, T5.5 moved forward)
+**Delegated:** The tech lead asked that running the app need only Docker, then that tests need only Docker too (revises P-7). Container runs the `demo` profile; `docker compose down -v` after each run; all services in one compose file.
+
+**AI produced:** multi-stage `Dockerfile` (`build`, `test`, `runtime`), `.dockerignore`, `app` and `test` services in `compose.yaml`, `spring.docker.compose.start.arguments=postgres` in `application.properties`; P-7/T5.5 in plan.md and CLAUDE.md; container diagram updated (rule b).
+
+**AI's own verification:**
+- `docker compose up --build -d`: image built (about 5.5 min cold, Maven Central downloads); app log "Successfully applied 2 migrations ... now at version v100"; `/actuator/health` 200 with `db` UP; Swagger UI 200; process runs as user `spring`.
+- `docker compose down -v` then `docker compose up -d`: schema reported "<< Empty Schema >>", V1 + V100 applied again, health 200.
+- `docker compose run --rm --build test`: `Tests run: 36, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS; Testcontainers used `unix:///var/run/docker.sock` and host `host.docker.internal`.
+- The jar has 101 libraries and no `spring-boot-docker-compose` or `lombok` (checked with `unzip -l` after a first check with `jarmode` turned out to print only help text).
+- `./mvnw spring-boot:run` locally (JDK 21) started only the `postgres` service.
+
+**Not verified:** the `test` service on a Linux host (only Docker Desktop on Windows was used); a clean clone on another machine.
+
+**What I changed/rejected:**
+- Revised my own P-7 decision: first "running needs only Docker", then tests too (was "tests need JDK 21 + Docker"); T5.5 moved forward from Phase 5 into Phase 1.
+- Container runs the `demo` profile; `docker compose down -v` after each run; all services in one `compose.yaml`.
+
+**Decisions made:** P-7 revised: running and testing need only Docker; container uses profile `demo`; `down -v` after each run; one compose file for all services.
