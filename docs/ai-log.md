@@ -38,7 +38,12 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - The PDF was not at `docs/challenge/Keyloop_Coding_Challenge.pdf`. Found it at `Downloads/Keyloop Coding Challange.pdf` and copied it there under the expected name.
 - PDF hyperlink targets (the AI tool list) are not reproduced in `brief.md`, only the link text.
 
-**What I changed/rejected:** _(tech lead to fill)_
+**What I changed/rejected:**
+- P-1: rejected "remove Lombok, use records"; kept Lombok (team familiarity), but no @Data on entities.
+- P-2: rejected native SQL by default; JPQL first, native only when JPQL cannot express it.
+- P-5: rejected TEST_DB_URL. The AI proposed it because its own sandbox had no Docker, not for the project.
+- P-6: JSON logs only under a `json` profile, readable logs locally.
+- Added a rule: the AI never commits or pushes; I commit under my name. Exceptions only when I ask explicitly, through a PR I review.
 
 **Decisions made:** none
 
@@ -109,6 +114,9 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - The AI first gave a wrong Docker Hub blob host name (`production.cloudflare.docker.com` instead of `production.cloudfront.docker.com`), which cost one round trip.
 - Running tests without Docker would have been easy with an external test database, but that is P-5, which was rejected; the AI did not reintroduce it.
 
-**What I changed/rejected:** _(tech lead to fill)_
+**What I changed/rejected:**
+- Ran the spike in the AI's cloud workspace instead of locally; allowed the Docker Hub hosts so it could run Testcontainers.
+- Stopped the AI from starting the Phase 1 schema before Phase 0 was committed and merged (phase gate).
+- Asked for C4 + Mermaid architecture docs, updated every phase, as the base for full-flow tests.
 
 **Decisions made:** none (implements OQ-25, OQ-26, P-1, P-5).
