@@ -1,0 +1,358 @@
+package vuluu.com.keyloopservicescheduler.booking.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.bay;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.customer;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.dealership;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.hours;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.serviceType;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.skill;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.technician;
+import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.vehicle;
+
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.quality.Strictness;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
+import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
+import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
+import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
+import vuluu.com.keyloopservicescheduler.domain.Appointment;
+import vuluu.com.keyloopservicescheduler.domain.AppointmentRepository;
+import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
+import vuluu.com.keyloopservicescheduler.domain.BayType;
+import vuluu.com.keyloopservicescheduler.domain.Customer;
+import vuluu.com.keyloopservicescheduler.domain.CustomerRepository;
+import vuluu.com.keyloopservicescheduler.domain.Dealership;
+import vuluu.com.keyloopservicescheduler.domain.DealershipOpeningHoursRepository;
+import vuluu.com.keyloopservicescheduler.domain.DealershipRepository;
+import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDuration;
+import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDurationId;
+import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDurationRepository;
+import vuluu.com.keyloopservicescheduler.domain.ServiceBayRepository;
+import vuluu.com.keyloopservicescheduler.domain.ServiceType;
+import vuluu.com.keyloopservicescheduler.domain.ServiceTypeRepository;
+import vuluu.com.keyloopservicescheduler.domain.TechnicianRepository;
+import vuluu.com.keyloopservicescheduler.domain.Vehicle;
+import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
+
+/**
+ * BookingService (T2.4, flow F1) with mocked repositories, no database. Real BookingRules (fixed clock),
+ * ByIdCandidateOrdering and AppointmentMapper; the availability pre-check is mocked to drive each branch.
+ * Now = Mon 2027-01-04 00:00Z; London (= UTC in January), Mon-Fri 08:00-17:00.
+ */
+class BookingServiceTest {
+
+  static final Instant NOW = Instant.parse("2027-01-04T00:00:00Z");
+  static final OffsetDateTime TUE_0900 = OffsetDateTime.parse("2027-01-05T09:00:00Z");
+
+  final DealershipRepository dealerships = lenientMock(DealershipRepository.class);
+  final ServiceTypeRepository serviceTypes = lenientMock(ServiceTypeRepository.class);
+  final VehicleRepository vehicles = lenientMock(VehicleRepository.class);
+  final CustomerRepository customers = lenientMock(CustomerRepository.class);
+  final TechnicianRepository technicians = lenientMock(TechnicianRepository.class);
+  final ServiceBayRepository bays = lenientMock(ServiceBayRepository.class);
+  final AppointmentRepository appointments = lenientMock(AppointmentRepository.class);
+  final DealershipOpeningHoursRepository openingHours = lenientMock(DealershipOpeningHoursRepository.class);
+  final DealershipServiceDurationRepository overrides = lenientMock(DealershipServiceDurationRepository.class);
+  final AvailabilityChecker availability = lenientMock(AvailabilityChecker.class);
+  final PlatformTransactionManager txManager = lenientMock(PlatformTransactionManager.class);
+
+  BookingService service;
+
+  final Dealership london = dealership(1, "London", "Europe/London");
+  final ServiceType oil = serviceType(10, "OIL", 60, skill(100, "GEN"), BayType.GENERAL);
+  final Customer owner = customer(50, "Owner");
+  final Vehicle car = vehicle(20, owner);
+
+  @BeforeEach
+  void setUp() {
+    service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
+        openingHours, overrides, new BookingRules(Clock.fixed(NOW, ZoneOffset.UTC)), availability,
+        new ByIdCandidateOrdering(), new AppointmentMapper(), txManager);
+
+    when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+    when(dealerships.findById(1L)).thenReturn(Optional.of(london));
+    when(serviceTypes.findById(10L)).thenReturn(Optional.of(oil));
+    when(vehicles.findById(20L)).thenReturn(Optional.of(car));
+    when(overrides.findById(any())).thenReturn(Optional.empty());
+    when(openingHours.findByDealershipId(1L)).thenReturn(List.of(
+        hours(london, DayOfWeek.MONDAY, "08:00", "17:00"),
+        hours(london, DayOfWeek.TUESDAY, "08:00", "17:00")));
+    // getReferenceById: return a detached entity with the requested id.
+    when(dealerships.getReferenceById(anyLong())).thenAnswer(i -> dealership(i.getArgument(0), "ref", "UTC"));
+    when(serviceTypes.getReferenceById(anyLong()))
+        .thenAnswer(i -> serviceType(i.getArgument(0), "ref", 60, null, null));
+    when(vehicles.getReferenceById(anyLong())).thenAnswer(i -> vehicle(i.getArgument(0), null));
+    when(customers.getReferenceById(anyLong())).thenAnswer(i -> customer(i.getArgument(0), "ref"));
+    when(technicians.getReferenceById(anyLong())).thenAnswer(i -> technician(i.getArgument(0), london));
+    when(bays.getReferenceById(anyLong())).thenAnswer(i -> bay(i.getArgument(0), london, BayType.GENERAL));
+  }
+
+  @Nested
+  @DisplayName("REQ-1.3/BR-2: unknown references -> 404, nothing written")
+  class NotFound {
+
+    @Test
+    @DisplayName("REQ-1.3: unknown dealership -> NOT_FOUND 'Dealership 9'")
+    void unknownDealership() {
+      when(dealerships.findById(9L)).thenReturn(Optional.empty());
+      assertNotFound(request(20, 10, 9), "Dealership 9 does not exist");
+    }
+
+    @Test
+    @DisplayName("REQ-1.3: unknown service type -> NOT_FOUND 'Service type 9'")
+    void unknownServiceType() {
+      when(serviceTypes.findById(9L)).thenReturn(Optional.empty());
+      assertNotFound(request(20, 9, 1), "Service type 9 does not exist");
+    }
+
+    @Test
+    @DisplayName("REQ-1.3: unknown vehicle -> NOT_FOUND 'Vehicle 9'")
+    void unknownVehicle() {
+      when(vehicles.findById(9L)).thenReturn(Optional.empty());
+      assertNotFound(request(9, 10, 1), "Vehicle 9 does not exist");
+    }
+
+    @Test
+    @DisplayName("BR-2: fixed order - with everything unknown the dealership is reported first")
+    void dealershipCheckedFirst() {
+      when(dealerships.findById(9L)).thenReturn(Optional.empty());
+      when(serviceTypes.findById(8L)).thenReturn(Optional.empty());
+      when(vehicles.findById(7L)).thenReturn(Optional.empty());
+      assertNotFound(request(7, 8, 9), "Dealership 9 does not exist");
+    }
+
+    private void assertNotFound(CreateAppointmentRequest request, String detail) {
+      assertThatThrownBy(() -> service.book(request))
+          .isInstanceOf(BusinessException.class)
+          .hasMessage(detail)
+          .extracting(e -> ((BusinessException) e).code()).isEqualTo(ErrorCode.NOT_FOUND);
+      verify(availability, never()).check(anyLong(), any(), anyLong(), any());
+      verify(appointments, never()).saveAndFlush(any());
+    }
+  }
+
+  @Nested
+  @DisplayName("BR-3/BR-5/BR-6: rule violations stop before the availability check")
+  class Rules {
+
+    @Test
+    @DisplayName("BR-3/OQ-5/REQ-3.3: off-grid -> START_TIME_NOT_ON_GRID; no pre-check, no insert")
+    void offGrid() {
+      assertRefused(request(20, 10, 1, "2027-01-05T09:10:00Z"), ErrorCode.START_TIME_NOT_ON_GRID);
+    }
+
+    @Test
+    @DisplayName("BR-6/OQ-3: closed day -> OUTSIDE_OPENING_HOURS; hours come from the repository")
+    void closedDay() {
+      assertRefused(request(20, 10, 1, "2027-01-09T09:00:00Z"), ErrorCode.OUTSIDE_OPENING_HOURS);
+      verify(openingHours).findByDealershipId(1L);
+    }
+
+    @Test
+    @DisplayName("BR-5/OQ-21: past -> START_TIME_IN_PAST")
+    void past() {
+      assertRefused(request(20, 10, 1, "2027-01-01T09:00:00Z"), ErrorCode.START_TIME_IN_PAST);
+    }
+
+    private void assertRefused(CreateAppointmentRequest request, ErrorCode code) {
+      assertThatThrownBy(() -> service.book(request))
+          .isInstanceOf(BusinessException.class)
+          .extracting(e -> ((BusinessException) e).code()).isEqualTo(code);
+      verify(availability, never()).check(anyLong(), any(), anyLong(), any());
+      verify(appointments, never()).saveAndFlush(any());
+    }
+  }
+
+  @Nested
+  @DisplayName("BR-4/OQ-4: duration resolved by the server")
+  class Duration {
+
+    @Test
+    @DisplayName("OQ-4: no override -> default 60 min; pre-check slot is 09:00-10:00")
+    void defaultDuration() {
+      ArgumentCaptor<TimeSlot> slot = preCheckReturns(free());
+      bookSuccessfully();
+      assertThat(slot.getValue().endAt()).isEqualTo(Instant.parse("2027-01-05T10:00:00Z"));
+      verify(overrides).findById(new DealershipServiceDurationId(1L, 10L));
+    }
+
+    @Test
+    @DisplayName("OQ-4: override 150 min wins; pre-check slot and inserted end are 09:00-11:30")
+    void overrideDuration() {
+      DealershipServiceDuration override = new DealershipServiceDuration();
+      override.setDurationMinutes(150);
+      when(overrides.findById(new DealershipServiceDurationId(1L, 10L))).thenReturn(Optional.of(override));
+      ArgumentCaptor<TimeSlot> slot = preCheckReturns(free());
+
+      Appointment inserted = bookSuccessfully();
+
+      assertThat(slot.getValue().endAt()).isEqualTo(Instant.parse("2027-01-05T11:30:00Z"));
+      assertThat(inserted.getEndAt()).isEqualTo(Instant.parse("2027-01-05T11:30:00Z"));
+    }
+  }
+
+  @Nested
+  @DisplayName("OQ-6/OQ-20/REQ-3.3: not bookable -> 409, nothing written, only read-only transactions")
+  class NotBookable {
+
+    @Test
+    @DisplayName("OQ-6/OQ-20/REQ-3.3: every reason and conflictingAppointmentId; no insert")
+    void refusedWithAllReasons() {
+      preCheckReturns(new AvailabilityResult(List.of(), List.of(), List.of(77L)));
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1)))
+          .isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.code()).isEqualTo(ErrorCode.NOT_BOOKABLE);
+            assertThat(e.reasons()).containsExactly(ErrorCode.NO_QUALIFIED_TECHNICIAN_AVAILABLE,
+                ErrorCode.NO_BAY_AVAILABLE, ErrorCode.VEHICLE_ALREADY_BOOKED);
+            assertThat(e.conflictingAppointmentId()).isEqualTo(77L);
+          });
+      verify(appointments, never()).saveAndFlush(any());
+      ArgumentCaptor<TransactionDefinition> tx = ArgumentCaptor.forClass(TransactionDefinition.class);
+      verify(txManager, atLeastOnce()).getTransaction(tx.capture());
+      assertThat(tx.getAllValues()).allMatch(TransactionDefinition::isReadOnly);
+    }
+  }
+
+  @Nested
+  @DisplayName("REQ-3.1/OQ-8/OQ-14/OQ-17: confirmed booking")
+  class Confirmed {
+
+    @Test
+    @DisplayName("REQ-3.1/OQ-8/OQ-14: lowest free technician and bay id; row links owner, vehicle, tech, bay")
+    void insertsTheRightRow() {
+      preCheckReturns(new AvailabilityResult(List.of(9L, 4L, 6L), List.of(8L, 3L), List.of()));
+
+      Appointment a = bookSuccessfully();
+
+      assertThat(a.getTechnician().getId()).as("OQ-8 lowest technician id").isEqualTo(4L);
+      assertThat(a.getServiceBay().getId()).as("OQ-8 lowest bay id").isEqualTo(3L);
+      assertThat(a.getCustomer().getId()).as("OQ-14 customer = vehicle owner").isEqualTo(50L);
+      assertThat(a.getVehicle().getId()).isEqualTo(20L);
+      assertThat(a.getDealership().getId()).isEqualTo(1L);
+      assertThat(a.getServiceType().getId()).isEqualTo(10L);
+      assertThat(a.getStartAt()).isEqualTo(TUE_0900.toInstant());
+      assertThat(a.getStatus()).isEqualTo(AppointmentStatus.CONFIRMED);
+      assertThat(a.getCreatedAt()).as("OQ-21 createdAt from the injected clock").isEqualTo(NOW);
+    }
+
+    @Test
+    @DisplayName("OQ-17: the insert runs in a READ COMMITTED, read-write transaction; the pre-check read-only")
+    void transactions() {
+      preCheckReturns(free());
+      bookSuccessfully();
+
+      ArgumentCaptor<TransactionDefinition> tx = ArgumentCaptor.forClass(TransactionDefinition.class);
+      verify(txManager, atLeastOnce()).getTransaction(tx.capture());
+      assertThat(tx.getAllValues()).anySatisfy(d -> {
+        assertThat(d.isReadOnly()).isFalse();
+        assertThat(d.getIsolationLevel()).isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
+      });
+      assertThat(tx.getAllValues().getFirst().isReadOnly()).as("F1.3-F1.6 run read-only").isTrue();
+    }
+
+    @Test
+    @DisplayName("REQ-3.4: the response is re-read by id after the insert")
+    void responseReadBack() {
+      preCheckReturns(free());
+      bookSuccessfully();
+      verify(appointments).findDetailedById(123L);
+    }
+  }
+
+  @Nested
+  @DisplayName("GET by id (OQ-16)")
+  class Get {
+
+    @Test
+    @DisplayName("OQ-16: unknown id -> NOT_FOUND 'Appointment 5'")
+    void unknown() {
+      when(appointments.findDetailedById(5L)).thenReturn(Optional.empty());
+      assertThatThrownBy(() -> service.get(5L))
+          .isInstanceOf(BusinessException.class).hasMessage("Appointment 5 does not exist");
+    }
+
+    @Test
+    @DisplayName("OQ-16/REQ-3.4: known id -> mapped response")
+    void known() {
+      when(appointments.findDetailedById(5L)).thenReturn(Optional.of(stored(5L, 1L, 1L)));
+      AppointmentResponse r = service.get(5L);
+      assertThat(r.id()).isEqualTo(5L);
+      assertThat(r.timeZone()).isEqualTo("Europe/London");
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
+  /** Books TUE_0900 and returns the entity passed to saveAndFlush. */
+  private Appointment bookSuccessfully() {
+    ArgumentCaptor<Appointment> saved = ArgumentCaptor.forClass(Appointment.class);
+    when(appointments.saveAndFlush(saved.capture())).thenAnswer(i -> {
+      Appointment a = i.getArgument(0);
+      a.setId(123L);
+      return a;
+    });
+    when(appointments.findDetailedById(123L)).thenAnswer(i -> {
+      Appointment a = saved.getValue();
+      return Optional.of(stored(123L, a.getTechnician().getId(), a.getServiceBay().getId()));
+    });
+
+    AppointmentResponse response = service.book(request(20, 10, 1));
+
+    assertThat(response.id()).isEqualTo(123L);
+    return saved.getValue();
+  }
+
+  private ArgumentCaptor<TimeSlot> preCheckReturns(AvailabilityResult result) {
+    ArgumentCaptor<TimeSlot> slot = ArgumentCaptor.forClass(TimeSlot.class);
+    when(availability.check(eq(1L), eq(oil), eq(20L), slot.capture())).thenReturn(result);
+    return slot;
+  }
+
+  private Appointment stored(long id, long technicianId, long bayId) {
+    return TestEntities.appointment(id, london, oil, car, technician(technicianId, london),
+        bay(bayId, london, BayType.GENERAL), "2027-01-05T09:00:00Z", "2027-01-05T10:00:00Z");
+  }
+
+  private static AvailabilityResult free() {
+    return new AvailabilityResult(List.of(1L), List.of(2L), List.of());
+  }
+
+  private static CreateAppointmentRequest request(long vehicleId, long serviceTypeId, long dealershipId) {
+    return request(vehicleId, serviceTypeId, dealershipId, TUE_0900.toString());
+  }
+
+  private static CreateAppointmentRequest request(long vehicleId, long serviceTypeId, long dealershipId,
+      String start) {
+    return new CreateAppointmentRequest(vehicleId, serviceTypeId, dealershipId, OffsetDateTime.parse(start));
+  }
+
+  private static <T> T lenientMock(Class<T> type) {
+    return mock(type, withSettings().strictness(Strictness.LENIENT));
+  }
+}

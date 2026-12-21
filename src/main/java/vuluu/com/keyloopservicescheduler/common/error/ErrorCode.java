@@ -1,0 +1,127 @@
+package vuluu.com.keyloopservicescheduler.common.error;
+
+import java.util.Locale;
+import org.springframework.http.HttpStatus;
+
+/**
+ * THE single catalogue of errors (P-9, OQ-6, OQ-20, OQ-22): every machine-readable code the API returns, its
+ * {@link Category} (which gives the HTTP status) and its message template. No other class writes an error message:
+ * callers pass the code and the template arguments ({@code new BusinessException(code, args...)}); checked by
+ * {@code ErrorCodeTest}.
+ *
+ * <p>Codes used only by later phases ({@code SLOT_TAKEN_CONCURRENTLY}, cancel codes) are added in the phase that
+ * first returns them.
+ */
+public enum ErrorCode {
+
+  // ---- VALIDATION (400): the request itself is malformed ------------------------------------------------------
+  /** Body unreadable, wrong type, missing field, unknown field (OQ-4), no offset (OQ-1). Arg: the reason. */
+  INVALID_REQUEST(Category.VALIDATION, "Malformed request body: %s"),
+  /** BR-3 (OQ-5). Args: grid minutes, local start, zone. */
+  START_TIME_NOT_ON_GRID(Category.VALIDATION,
+      "startTime must be on a %d-minute boundary in the dealership's local time (was %s %s)"),
+
+  // ---- NOT_FOUND (404): an unknown reference (REQ-1.3) --------------------------------------------------------
+  /** Args: the {@link Resource} and its id. */
+  NOT_FOUND(Category.NOT_FOUND, "%s %d does not exist"),
+
+  // ---- CONFLICT (409): well-formed and allowed, but no resources ----------------------------------------------
+  /** The top-level 409 code; every applicable reason goes in {@code reasons[]} (OQ-6). Arg: the reasons. */
+  NOT_BOOKABLE(Category.CONFLICT, "The requested slot cannot be booked: %s"),
+
+  // ---- CONFLICT_REASON: only inside NOT_BOOKABLE.reasons[], never a top-level code ----------------------------
+  /** REQ-2.3, REQ-2.4. */
+  NO_QUALIFIED_TECHNICIAN_AVAILABLE(Category.CONFLICT_REASON,
+      "No technician with the required skill is free for the whole interval"),
+  /** REQ-2.2, OQ-10. */
+  NO_BAY_AVAILABLE(Category.CONFLICT_REASON, "No bay of the required type is free for the whole interval"),
+  /** OQ-20; comes with {@code conflictingAppointmentId}. */
+  VEHICLE_ALREADY_BOOKED(Category.CONFLICT_REASON, "The vehicle already has an overlapping confirmed appointment"),
+
+  // ---- BUSINESS_RULE (422): well-formed but breaks a business rule --------------------------------------------
+  /** BR-5 (OQ-21, G1). */
+  START_TIME_IN_PAST(Category.BUSINESS_RULE, "startTime must be in the future"),
+  /** BR-5 (OQ-21, G2). Arg: the horizon in days. */
+  START_TIME_BEYOND_HORIZON(Category.BUSINESS_RULE, "startTime must be at most %d days ahead"),
+  /** BR-6 (OQ-3). Args: local start, local end, zone. */
+  OUTSIDE_OPENING_HOURS(Category.BUSINESS_RULE,
+      "The appointment (%s to %s %s) must fit inside one opening interval of the dealership"),
+
+  // ---- INTERNAL (500) -----------------------------------------------------------------------------------------
+  /** Anything unexpected; the cause is logged, never returned. */
+  INTERNAL_ERROR(Category.INTERNAL, "Unexpected error");
+
+  /** Reason used with {@link #INVALID_REQUEST} when there is no body (Spring's own text would leak internals). */
+  public static final String REASON_MISSING_BODY = "request body is missing or unreadable";
+
+  /** The error groups. The HTTP status belongs to the group, not to each code. */
+  public enum Category {
+    VALIDATION(HttpStatus.BAD_REQUEST),
+    NOT_FOUND(HttpStatus.NOT_FOUND),
+    CONFLICT(HttpStatus.CONFLICT),
+    CONFLICT_REASON(HttpStatus.CONFLICT),
+    BUSINESS_RULE(HttpStatus.UNPROCESSABLE_CONTENT),
+    INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
+
+    private final HttpStatus status;
+
+    Category(HttpStatus status) {
+      this.status = status;
+    }
+
+    public HttpStatus status() {
+      return status;
+    }
+  }
+
+  private final Category category;
+  private final String template;
+  private final int argumentCount;
+
+  ErrorCode(Category category, String template) {
+    this.category = category;
+    this.template = template;
+    this.argumentCount = countPlaceholders(template);
+  }
+
+  /** Counts {@code %s} and {@code %d}. A static method, because an enum constructor cannot read static fields. */
+  private static int countPlaceholders(String template) {
+    int count = 0;
+    for (int i = 0; i < template.length() - 1; i++) {
+      if (template.charAt(i) == '%' && (template.charAt(i + 1) == 's' || template.charAt(i + 1) == 'd')) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  public Category category() {
+    return category;
+  }
+
+  public HttpStatus status() {
+    return category.status();
+  }
+
+  /** True for codes that appear only in {@code reasons[]} of a NOT_BOOKABLE response. */
+  public boolean isReason() {
+    return category == Category.CONFLICT_REASON;
+  }
+
+  public String template() {
+    return template;
+  }
+
+  public int argumentCount() {
+    return argumentCount;
+  }
+
+  /** The message with its arguments filled in; the wrong number of arguments is a programming error. */
+  public String format(Object... args) {
+    if (args.length != argumentCount) {
+      throw new IllegalArgumentException(
+          name() + " expects " + argumentCount + " argument(s), got " + args.length);
+    }
+    return String.format(Locale.ROOT, template, args);
+  }
+}
