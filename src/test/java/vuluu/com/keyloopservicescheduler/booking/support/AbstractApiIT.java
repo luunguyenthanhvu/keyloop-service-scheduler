@@ -13,8 +13,11 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import vuluu.com.keyloopservicescheduler.AbstractIntegrationTest;
 
-/** MockMvc on the full context, real PostgreSQL 16 (Testcontainers), fixed clock, fresh data per test. */
-@Import(FixedClockTestConfig.class)
+/**
+ * MockMvc on the full context, real PostgreSQL 16 (Testcontainers), fixed clock, fresh data per test, recording
+ * booking-attempt listener (P-3).
+ */
+@Import({FixedClockTestConfig.class, AttemptListenerTestConfig.class})
 public abstract class AbstractApiIT extends AbstractIntegrationTest {
 
   @Autowired
@@ -23,6 +26,10 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
   @Autowired
   protected JdbcTemplate jdbc;
 
+  /** The P-3 test seam; reset before every test. */
+  @Autowired
+  protected RecordingAttemptListener attempts;
+
   protected MockMvc mvc;
   protected BookingFixture fx;
 
@@ -30,6 +37,7 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
   void setUpApi() {
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
     fx = BookingFixture.fresh(jdbc);
+    attempts.reset();
   }
 
   protected ResultActions book(long vehicleId, long serviceTypeId, long dealershipId, String startTime)

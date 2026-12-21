@@ -35,7 +35,7 @@ class ErrorCodeTest {
       NOT_FOUND, List.of(ErrorCode.NOT_FOUND),
       CONFLICT, List.of(ErrorCode.NOT_BOOKABLE),
       CONFLICT_REASON, List.of(ErrorCode.NO_QUALIFIED_TECHNICIAN_AVAILABLE, ErrorCode.NO_BAY_AVAILABLE,
-          ErrorCode.VEHICLE_ALREADY_BOOKED),
+          ErrorCode.VEHICLE_ALREADY_BOOKED, ErrorCode.SLOT_TAKEN_CONCURRENTLY),
       BUSINESS_RULE, List.of(ErrorCode.START_TIME_IN_PAST, ErrorCode.START_TIME_BEYOND_HORIZON,
           ErrorCode.OUTSIDE_OPENING_HOURS),
       INTERNAL, List.of(ErrorCode.INTERNAL_ERROR));

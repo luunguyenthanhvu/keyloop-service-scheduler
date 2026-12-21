@@ -148,6 +148,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A**, behind one small strategy interface so B can be argued in the design doc.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** A. The system picks; candidates ordered by id behind a `CandidateOrdering` interface (least-busy documented as a swap). Constraints are named (`appointment_technician_no_overlap`, `appointment_bay_no_overlap`); the violated name is read from the PostgreSQL error (not parsed from text); only SQLSTATE 23P01 with one of these names triggers a retry; anything else is rethrown.
+**Amendment (2026-12-22, Phase 3, D3-1/D3-2):** D3-1: after a technician or bay clash, the free ids of that resource type are re-queried in a fresh read-only transaction (the pre-check list is stale during a race) and ordered with `CandidateOrdering`. D3-2: SQLSTATE **40P01** (deadlock_detected), also read from the PostgreSQL error and not from text, is handled too: two uncommitted conflicting inserts wait on each other while checking an exclusion constraint. The resource is unknown, so the attempt is retried with the same technician and bay and counts towards the 3 attempts. Found by the natural race test (T3.5); with the D3-3 row locks (OQ-17) it is a safety net only.
 
 ### OQ-9 Qualification model
 **Why it matters.** "Qualified Technician" is not defined. The model decides which technicians are candidates.
@@ -271,6 +272,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A, plus B as a safety net.** Prove it with a test that fires concurrent requests for the last slot.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** Changed from the original recommendation: **database enforcement only**, no dealership-row lock. `btree_gist` exclusion constraints on `tstzrange(start_at, end_at, '[)')` per technician and per bay, `WHERE status = 'CONFIRMED'`. Each insert attempt runs in **its own READ COMMITTED transaction** (PostgreSQL aborts a transaction after a failed statement, so retrying inside one cannot work). At most 3 attempts from the single pre-check candidate list; then 409 `SLOT_TAKEN_CONCURRENTLY`.
+**Amendment (2026-12-22, Phase 3, D3-3):** "database enforcement only" still holds: the exclusion constraints are the only correctness guard. In addition, each attempt's write transaction locks the vehicle, technician and bay rows (`PESSIMISTIC_WRITE`, JPQL; Hibernate emits `FOR NO KEY UPDATE`) in that fixed order before the insert. The locks only reduce contention: without them, conflicting uncommitted inserts deadlock (40P01), and PostgreSQL resolves the deadlocks one per `deadlock_timeout` (1 s). Measured with 8 simultaneous requests for one slot: 23 557 ms and 23 deadlocks without the locks; about 650 ms and 0 deadlocks with them. The T3.7 mutation check (constraints dropped, locks kept) still double-books, 8 x 201, so the locks are not the guard. Candidates now come from the pre-check plus a re-query after a clash (D3-1, see OQ-8).
 
 ### OQ-18 Idempotency
 **Why it matters.** A client that times out and retries could create two appointments for one intent.

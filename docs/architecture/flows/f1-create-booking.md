@@ -1,6 +1,6 @@
 # F1 Create booking
 
-Phase 2 (issue #5). Test: `F1FlowIT` walks the success path and names each step in its assertions; refusal paths are in `AppointmentApiIT`. Update this diagram in the same PR as any change to the flow (rule b).
+Phase 2 (issue #5), retry branch Phase 3 (issue #6). Test: `F1FlowIT` walks the success path and names each step in its assertions; refusal paths are in `AppointmentApiIT`; the retry steps F1.8a-F1.8f are asserted by name in `BookingConcurrencyIT` (forced races) and `BookingServiceTest`. Update this diagram in the same PR as any change to the flow (rule b).
 
 ```mermaid
 sequenceDiagram
@@ -24,9 +24,28 @@ sequenceDiagram
     A-->>S: AvailabilityResult
     S-->>C: 409 NOT_BOOKABLE + all reasons[] (+ conflictingAppointmentId) — nothing written
     S->>S: F1.7 Lowest technician id, lowest bay id (CandidateOrdering, OQ-8)
-    Note over S,DB: own READ COMMITTED transaction
-    S->>DB: F1.8 INSERT appointment (customer = vehicle owner snapshot), saveAndFlush
-    Note over DB: Exclusion constraints are the final guard (REQ-2.8). Phase 3 (F2) maps 23P01 and retries; in Phase 2 a lost race is 500.
+    loop attempt 1..3 (OQ-17)
+        Note over S,DB: own READ COMMITTED transaction per attempt
+        S->>DB: F1.8 Lock vehicle, technician, bay rows in that order (FOR NO KEY UPDATE, D3-3), then INSERT appointment (customer = vehicle owner snapshot), saveAndFlush
+        Note over DB: Exclusion constraints are the final guard (REQ-2.8), the row locks only make conflicting inserts queue
+        alt inserted
+            Note over S: leave the loop
+        else F1.8a 23P01 on one of our constraints, or 40P01 (ExclusionViolationClassifier, OQ-8)
+            alt F1.8b vehicle clash (appointment_vehicle_no_overlap)
+                S->>DB: read overlapping id (fresh read-only tx)
+                S-->>C: 409 NOT_BOOKABLE [VEHICLE_ALREADY_BOOKED] + conflictingAppointmentId, no retry (OQ-20)
+            else F1.8c technician clash
+                S->>DB: re-query free qualified technicians (fresh read-only tx, D3-1), keep the bay
+            else F1.8d bay clash
+                S->>DB: re-query free bays of the required type (fresh read-only tx, D3-1), keep the technician
+            else F1.8f deadlock 40P01 (safety net, D3-2)
+                S->>S: same technician and bay
+            end
+            S-->>C: F1.8e nothing free or 3 attempts used: 409 NOT_BOOKABLE [SLOT_TAKEN_CONCURRENTLY] (OQ-6)
+        else any other error
+            S-->>C: rethrown, 500 INTERNAL_ERROR (OQ-8)
+        end
+    end
     S-->>W: AppointmentResponse (mapped in booking/service)
     W-->>C: F1.9 201 Created + Location /api/v1/appointments/{id}
     C->>W: F1.10 GET /api/v1/appointments/{id}
@@ -35,4 +54,5 @@ sequenceDiagram
 
 Notes:
 - `autonumber` gives Mermaid's own arrow numbers; the `F1.x` labels are the step ids used in tests and reviews.
+- Retry steps are sub-steps of F1.8: F1.8a classify, F1.8b vehicle, F1.8c technician, F1.8d bay, F1.8e give up, F1.8f deadlock. `BookingAttemptListener` (test seam, P-3) is called before each attempt opens its transaction and after each clash; it is not drawn.
 - The 409 arrow is drawn from the service for readability; the error body is rendered by `common/error/ApiExceptionHandler` (RFC 9457 + `code`).
