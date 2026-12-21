@@ -41,3 +41,24 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **What I changed/rejected:** _(tech lead to fill)_
 
 **Decisions made:** none
+
+---
+
+## 2026-12-20/21: Decision session (OQ-1 to OQ-26) and plan draft
+**Tools:** Claude Code (terminal) presented the open questions; Claude on claude.ai reviewed each recommendation; the tech lead decided.
+
+**Decided:** OQ-1 to OQ-26 (OQ-11 provisionally). See the "Decision" line in each section of `open-questions.md` and "Agreed decisions" in `CLAUDE.md`.
+
+**Recommendations changed by review (examples):**
+- OQ-17: retrying after 23P01 inside one transaction cannot work in PostgreSQL; each attempt gets its own transaction. Dealership-row lock dropped: database enforcement only.
+- OQ-5: grid size as configuration rejected (two sources of truth with the DB CHECK); code constant instead.
+- OQ-6: report all refusal reasons instead of a guessed priority; added `SLOT_TAKEN_CONCURRENTLY`; one race test would be flaky, so natural + forced race tests.
+- OQ-10: bay types added (the AI had recommended treating all bays as equal).
+- OQ-24 / OQ-19 / OQ-26: `X-Request-Id` validation, no cancelling started appointments, Boot 4.x latest stable instead of 4.0.
+- 2026-12-21 revisions by the tech lead: OQ-3 opening hours **per dealership** with several intervals per day; OQ-4 per-dealership duration override; OQ-6 suggested start times on refusal; OQ-7 list a whole day instead of one slot; OQ-2 slot-table model considered and rejected.
+
+**Process issue:** Claude on claude.ai implemented the whole project on `feat/booking-core` before any plan had been approved. The tech lead stopped it, kept that branch only as an unreviewed prototype, and restarted with a plan-first, phase-by-phase process (`docs/plan.md`).
+
+**AI produced in this step:** decision text in `open-questions.md` and `CLAUDE.md`; `docs/plan.md` (DRAFT).
+
+**What I changed/rejected:** _(tech lead to fill after reviewing the plan)_

@@ -7,6 +7,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [docs/requirements.md](docs/requirements.md): requirement IDs (REQ-x.y), acceptance criteria, deliverables checklist
 - [docs/domain.md](docs/domain.md): domain glossary, brief vs general knowledge
 - [docs/open-questions.md](docs/open-questions.md): ambiguities, options, recommendations, decision status
+- [docs/plan.md](docs/plan.md): phased implementation plan and tasks (DRAFT until approved)
 - [docs/ai-log.md](docs/ai-log.md): log of AI work sessions
 
 ## Roles
@@ -28,3 +29,32 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 
 ## Agreed decisions
 <!-- Filled only after the tech lead decides. Format: - [OQ-n] decision (yyyy-mm-dd) -->
+- [OQ-1] UTC `timestamptz`; dealership IANA zone; ISO-8601 with offset in; UTC + local out (2026-12-21)
+- [OQ-2] Half-open `[start, end)`; back-to-back allowed; slot-table model rejected (2026-12-21)
+- [OQ-3] Weekly opening hours per dealership, several intervals per day; appointment fits one interval; no holidays (2026-12-21)
+- [OQ-4] Default duration per service type + per-dealership override; server computes and snapshots `end_at`; client duration/endTime -> 400 (2026-12-21)
+- [OQ-5] 15-minute grid in local time; `SlotGrid.MINUTES` code constant shared with DB CHECKs; off-grid -> 400 (2026-12-21)
+- [OQ-6] Exact time; 409 lists all reasons incl. `SLOT_TAKEN_CONCURRENTLY`; SHOULD `suggestedStartTimes`; natural + forced race tests (2026-12-21)
+- [OQ-7] SHOULD: day listing `GET /api/v1/dealerships/{id}/availability?serviceTypeId&date`; every listed slot must be bookable (2026-12-21)
+- [OQ-8] System assigns by id via `CandidateOrdering`; named constraints; retry only on 23P01 with our names (2026-12-21)
+- [OQ-9] One required skill per service type; technicians have skill sets; `skill.code` UNIQUE (2026-12-21)
+- [OQ-10] Bay type must equal the service type's required bay type (2026-12-21)
+- [OQ-11] PROVISIONAL: technicians available during opening hours; shifts are NICE-TO-HAVE (2026-12-21)
+- [OQ-12] Bays/technicians belong to one dealership; one of each per appointment (2026-12-21)
+- [OQ-13] Seeded customers/vehicles (MUST); create endpoints NICE; VIN UNIQUE, 17 chars, no I/O/Q (2026-12-21)
+- [OQ-14] Request has `vehicleId` only; customer = vehicle owner, snapshotted; no auth (2026-12-21)
+- [OQ-15] `db/migration` schema, `db/seed` demo data (run profile only); tests create own data (2026-12-21)
+- [OQ-16] `POST` -> 201 + Location; `GET` by id; statuses CONFIRMED/CANCELLED (2026-12-21)
+- [OQ-17] DB enforcement only: EXCLUDE gist on tstzrange WHERE CONFIRMED; one READ COMMITTED tx per attempt; max 3 attempts (2026-12-21)
+- [OQ-18] Idempotency-Key NICE-TO-HAVE (2026-12-21)
+- [OQ-19] Cancel MUST; twice -> 409; started -> 422; no rescheduling (2026-12-21)
+- [OQ-20] `appointment_vehicle_no_overlap`; 409 `VEHICLE_ALREADY_BOOKED` + `conflictingAppointmentId`; no retry (2026-12-21)
+- [OQ-21] Past or > 90 days ahead -> 422; injected `Clock` (2026-12-21)
+- [OQ-22] RFC 9457 ProblemDetail with `code`; 400/404/409/422 (2026-12-21)
+- [OQ-23] Assumed scale stated in design doc; no load test (2026-12-21)
+- [OQ-24] JSON logs; validated `X-Request-Id`; actuator health/info/prometheus; booking outcome/duration/retry metrics (2026-12-21)
+- [OQ-25] PostgreSQL 16 (compose) + Testcontainers same image; Flyway; no H2 (2026-12-21)
+- [OQ-26] Spring Boot latest stable 4.x (not 4.0); 45-minute dependency spike first (2026-12-21)
+
+Implementation plan: [docs/plan.md](docs/plan.md). Work proceeds one phase at a time; each phase is reviewed by the tech lead before the next starts.
+
