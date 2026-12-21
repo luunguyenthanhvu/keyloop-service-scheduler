@@ -377,3 +377,23 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Asked the AI to review its work and fill this section before reporting.
 
 **Decisions made:** tech lead approved compile scope for the PostgreSQL driver (checklist), D3-2 (40P01 retried with the same technician and bay, counts towards the 3 attempts) and D3-3 (row locks on vehicle, technician, bay in that order before the insert, contention only; OQ-17 amended, not replaced). No schema change.
+
+---
+
+## 2026-12-22: Commit, push and PR for Phase 3
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** review the Phase 3 work and fill "What I changed/rejected"; then commit and push `feat/p3-concurrency` and open the PR into `main`; then this entry.
+
+**AI produced:** commit `7ead90d` (24 files, author luunguyenthanhvu, no AI attribution) pushed to `origin/feat/p3-concurrency`; PR #15 into `main` (closes #6) with the change summary, both findings with D3-2/D3-3, test evidence and the not-verified list; this ai-log entry as a separate commit.
+
+**AI's own verification:** before the commit: nothing pre-staged (`git diff --cached --stat` empty), the 24 staged files were exactly the Phase 3 changes, no secret-like files; last `docker compose run --rm test` on the committed content: surefire `Tests run: 165, Failures: 0`, failsafe `Tests run: 64, Failures: 0`, BUILD SUCCESS. After the push, local `feat/p3-concurrency` equals `origin/feat/p3-concurrency`.
+
+**Issues / surprises:** none.
+
+**Not verified:** CI (none configured); the PR is not merged by the AI.
+
+**What I changed/rejected:**
+- Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
+
+**Decisions made:** none.
