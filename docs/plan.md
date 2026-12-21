@@ -17,6 +17,7 @@
 5. **AI log.** Each phase appends an entry to [ai-log.md](ai-log.md): what was delegated, what the AI got wrong, what the tech lead changed or rejected.
 6. **Commits.** AI tools never commit or push. They hand over the changed files, a per-file changelog and a suggested commit message (with REQ/OQ IDs). The tech lead reviews, runs `./mvnw verify` and commits under their own name.
 7. **Tracking.** Each phase has a GitHub issue (#2 plan approval, #3 to #10 for Phases 0 to 7); the PR closes it.
+8. **Architecture docs** ([architecture/](architecture/)). (a) Agents read `docs/architecture/` before writing code. (b) A PR that changes structure (tables, keys, constraints, containers, packages) or a flow updates the affected diagram in the same PR. (c) Flows F1..F5 each get a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow, and exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step.
 
 Priority labels: **MUST** (required by the brief or for correctness), **SHOULD** (agreed, do after all MUSTs), **NICE** (only if time remains).
 
@@ -123,7 +124,7 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 | T5.2 | JSON logs under a `json` profile, enabled in the Docker `app` service (P-6); one log line per booking outcome and per lost race | OQ-24 |
 | T5.3 | Metrics `booking.outcome{result,reason}`, `booking.duration`, `booking.retry{resource}`; actuator health/info/prometheus | OQ-24 |
 | T5.4 | OpenAPI metadata, export `docs/api/openapi.yaml`; `docs/curl-examples.md` run against seed data | REQ-4.3 |
-| T5.5 | Multi-stage `Dockerfile` (Maven build inside Docker) + `app` service in compose: running needs only Docker; tests need JDK 21 + Docker (P-7) | |
+| T5.5 | **Moved forward and done in the Phase 1 branch (2026-12-21).** Multi-stage `Dockerfile` (`build`, `test`, `runtime` stages) + `app` service (profile `demo`) and `test` service in compose: running and testing need only Docker (P-7, revised) | |
 | T5.6 | NICE: read-only `GET /dealerships`, `/service-types` | OQ-15 |
 
 **Exit:** tests for request id and metrics green; `docker compose up --build` works on the tech lead's machine; every cURL example verified.
@@ -167,7 +168,7 @@ These came from the prototype branch. The tech lead decided each one on 2026-12-
 | P-4 | Natural race test with a simulated ~100 ms pre-insert delay | **Accepted.** Delay injected only in tests, through the P-3 seam; without it the race test passes even with the constraints removed |
 | P-5 | Tests can use an existing database via `TEST_DB_URL` as well as Testcontainers | **Rejected.** Development runs on the tech lead's machine with Docker; Testcontainers only, one way to run tests |
 | P-6 | JSON (ECS) logs always on, including local runs | **Changed.** JSON logs under a `json` profile; readable logs locally; the Docker `app` service enables `json` |
-| P-7 | `Dockerfile` and an `app` service in `compose.yaml` (ignored by spring-boot-docker-compose) | **Accepted, Docker-first.** Multi-stage build so running needs only Docker. Running tests needs JDK 21 + Docker |
+| P-7 | `Dockerfile` and an `app` service in `compose.yaml` (ignored by spring-boot-docker-compose) | **Accepted, Docker-first; revised 2026-12-21: tests too.** Only Docker is needed to run **and** to test. `docker compose up --build` runs `postgres` + `app` (profile `demo`); `docker compose down -v` after each run resets the data (also avoids the V100/V2 risk in section 7). `docker compose run --rm test` runs `./mvnw verify` in a JDK 21 container; Testcontainers reaches the host daemon through the mounted Docker socket and `host.docker.internal`. A local JDK 21 remains optional for development: `./mvnw spring-boot:run` starts only `postgres` (`spring.docker.compose.start.arguments`) |
 | P-8 | Packages `api`, `booking`, `domain`, `observability`, `config` | **Accepted** (by feature/responsibility) |
 | P-9 | Error codes: `INVALID_REQUEST`, `START_TIME_NOT_ON_GRID`, `NOT_FOUND`, `NOT_BOOKABLE`, `START_TIME_IN_PAST`, `START_TIME_BEYOND_HORIZON`, `OUTSIDE_OPENING_HOURS`, `APPOINTMENT_ALREADY_CANCELLED`, `APPOINTMENT_ALREADY_STARTED` | **Accepted, extended.** Plus the 409 `reasons[]` values from OQ-6/OQ-20: `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, `NO_BAY_AVAILABLE`, `VEHICLE_ALREADY_BOOKED`, `SLOT_TAKEN_CONCURRENTLY`. One enum is the single source of all codes |
 | P-10 | Rule for AI tools: do not read or write outside the repository without permission | **Accepted, extended.** Also: AI tools never commit or push (section 1, rule 6). Both rules in CLAUDE.md |
@@ -183,3 +184,4 @@ These came from the prototype branch. The tech lead decided each one on 2026-12-
 | Day availability disagreeing with booking | Test T4.3 books every listed slot |
 | Scope creep vs deadline | Phase gates; cut order in section 5 |
 | AI working ahead of approval (happened once) | Phase gates; prototype treated as reference only |
+| Demo seed is `V100` in `db/seed`: once a database has run V100 (demo profile), a later `V2` is a pending migration below the current version, so Flyway validation fails there (`outOfOrder` stays off on purpose). Running the default profile on a demo database also shows demo data | Reset the local demo database with `docker compose down -v` after adding a migration. Tests are unaffected (fresh Testcontainers database per context). If this becomes painful, move the seed to a repeatable `R__` script or Flyway callback (needs tech lead approval) |

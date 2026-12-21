@@ -149,8 +149,8 @@ CREATE TABLE appointment (
     CONSTRAINT appointment_time_order     CHECK (end_at > start_at),
     -- 15-minute grid (OQ-5). Every real-world UTC offset is a multiple of 15 minutes,
     -- so a local 15-minute grid is also a UTC 15-minute grid and can be checked on the instant.
-    CONSTRAINT appointment_start_on_grid  CHECK (extract(epoch FROM start_at)::bigint % 900 = 0),
-    CONSTRAINT appointment_end_on_grid    CHECK (extract(epoch FROM end_at)::bigint % 900 = 0),
+    CONSTRAINT appointment_start_on_grid  CHECK (extract(epoch FROM start_at) % 900 = 0),
+    CONSTRAINT appointment_end_on_grid    CHECK (extract(epoch FROM end_at) % 900 = 0),
 
     -- The core invariant (REQ-2.8, OQ-2, OQ-17, OQ-20): no resource in two overlapping CONFIRMED
     -- appointments. Half-open [start, end): back-to-back is allowed. Names are read by the retry logic (OQ-8).

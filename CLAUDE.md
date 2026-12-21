@@ -9,6 +9,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [docs/open-questions.md](docs/open-questions.md): ambiguities, options, recommendations, decision status
 - [docs/plan.md](docs/plan.md): phased implementation plan and tasks (APPROVED 2026-12-21; one GitHub issue per phase, #2 to #10)
 - [docs/ai-log.md](docs/ai-log.md): log of AI work sessions
+- [docs/architecture/](docs/architecture/): data model (ERD + key constraints), C4 context and container diagrams, flow diagrams F1..F5 as they are built. **Read before writing code.**
 
 ## Roles
 - **User = tech lead.** Decides scope, design, schema and trade-offs. Approves every decision.
@@ -24,10 +25,16 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - **Stay inside the repository.** Do not read or write files outside this repository without the tech lead's permission (P-10).
 - **Never commit or push.** Hand over the changed files, a per-file changelog and a suggested commit message with REQ/OQ IDs. The tech lead reviews, runs `./mvnw verify` and commits.
 
+## Architecture docs rules
+- **(a) Read first.** Before writing code, read `docs/architecture/` (data model, C4 diagrams, existing flow diagrams).
+- **(b) Same PR.** A PR that changes structure (tables, keys, constraints, containers, packages) or a flow must update the affected diagram in the same PR.
+- **(c) Flows F1..F5.** Each flow gets a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow. Each flow has exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step, naming the `Fx.y` step in each assertion.
+
 ## Current repo state (facts, not decisions)
 - Java 21, Maven wrapper (executable), **Spring Boot 4.2.1** parent, Lombok, `spring-boot-docker-compose`; devtools removed (P-1).
 - Phase 0 dependencies in place: webmvc, validation, data-jpa, flyway (+ PostgreSQL module), PostgreSQL driver, actuator, Prometheus registry, springdoc 3.3.0; tests: Testcontainers 2 PostgreSQL.
-- `compose.yaml`: `postgres` service (`postgres:16-alpine`, db/user/password `scheduler`). No Flyway migrations yet (Phase 1).
+- `compose.yaml`: `postgres` (`postgres:16-alpine`, db/user/password `scheduler`), `app` (built from `Dockerfile`, profile `demo`, port 8080) and `test` (compose profile `test`, runs `./mvnw verify`). Run: `docker compose up --build`; reset: `docker compose down -v`; tests: `docker compose run --rm test`.
+- Flyway: schema `db/migration/V1__schema.sql`; demo data `db/seed/V100__demo_data.sql`, loaded only with the `demo` profile (`application-demo.properties`). JPA entities and repositories in `domain` (`ddl-auto=validate`).
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
 ## Agreed decisions
@@ -66,7 +73,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [P-4] Natural race test with ~100 ms pre-insert delay, test-only via P-3 (2026-12-21)
 - [P-5] REJECTED: no `TEST_DB_URL`; Testcontainers only (2026-12-21)
 - [P-6] JSON logs under `json` profile; on in Docker (2026-12-21)
-- [P-7] Docker-first: multi-stage `Dockerfile` + `app` service; tests need JDK 21 + Docker (2026-12-21)
+- [P-7] Docker-only: `docker compose up --build` runs app (profile `demo`) + postgres; `docker compose down -v` after each run; `docker compose run --rm test` runs `./mvnw verify`; local JDK optional (revised 2026-12-21)
 - [P-8] Packages `api`, `booking`, `domain`, `observability`, `config` (2026-12-21)
 - [P-9] One error-code enum incl. 409 reasons from OQ-6/OQ-20 (2026-12-21)
 - [P-10] Stay inside the repo; AI never commits or pushes (2026-12-21)
