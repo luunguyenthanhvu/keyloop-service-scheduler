@@ -7,7 +7,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [docs/requirements.md](docs/requirements.md): requirement IDs (REQ-x.y), acceptance criteria, deliverables checklist
 - [docs/domain.md](docs/domain.md): domain glossary, brief vs general knowledge
 - [docs/open-questions.md](docs/open-questions.md): ambiguities, options, recommendations, decision status
-- [docs/plan.md](docs/plan.md): phased implementation plan and tasks (DRAFT until approved)
+- [docs/plan.md](docs/plan.md): phased implementation plan and tasks (APPROVED 2026-12-21; one GitHub issue per phase, #2 to #10)
 - [docs/ai-log.md](docs/ai-log.md): log of AI work sessions
 
 ## Roles
@@ -21,6 +21,8 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - **Keep it simple.** No microservices, message brokers or authentication unless the lead asks.
 - **State every assumption explicitly.** If it is not in the brief, it is an open question or a documented assumption, not a requirement.
 - **Log each session.** After each work session, append an entry to `docs/ai-log.md`.
+- **Stay inside the repository.** Do not read or write files outside this repository without the tech lead's permission (P-10).
+- **Never commit or push.** Hand over the changed files, a per-file changelog and a suggested commit message with REQ/OQ IDs. The tech lead reviews, runs `./mvnw verify` and commits.
 
 ## Current repo state (facts, not decisions)
 - Spring Initializr scaffold: Java 21, Maven wrapper, **Spring Boot 4.2.1** parent, Lombok, devtools, `spring-boot-docker-compose`.
@@ -55,6 +57,18 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [OQ-24] JSON logs; validated `X-Request-Id`; actuator health/info/prometheus; booking outcome/duration/retry metrics (2026-12-21)
 - [OQ-25] PostgreSQL 16 (compose) + Testcontainers same image; Flyway; no H2 (2026-12-21)
 - [OQ-26] Spring Boot latest stable 4.x (not 4.0); 45-minute dependency spike first (2026-12-21)
+
+## Agreed implementation choices (plan section 6)
+- [P-1] Keep Lombok (entities and DTOs); no `@Data` on entities; remove devtools (2026-12-21)
+- [P-2] JPQL overlap `startAt < :end AND endAt > :start`; native SQL only when JPQL cannot express it, reason written next to it (2026-12-21)
+- [P-3] `BookingAttemptListener` test seam, no-op in production (2026-12-21)
+- [P-4] Natural race test with ~100 ms pre-insert delay, test-only via P-3 (2026-12-21)
+- [P-5] REJECTED: no `TEST_DB_URL`; Testcontainers only (2026-12-21)
+- [P-6] JSON logs under `json` profile; on in Docker (2026-12-21)
+- [P-7] Docker-first: multi-stage `Dockerfile` + `app` service; tests need JDK 21 + Docker (2026-12-21)
+- [P-8] Packages `api`, `booking`, `domain`, `observability`, `config` (2026-12-21)
+- [P-9] One error-code enum incl. 409 reasons from OQ-6/OQ-20 (2026-12-21)
+- [P-10] Stay inside the repo; AI never commits or pushes (2026-12-21)
 
 Implementation plan: [docs/plan.md](docs/plan.md). Work proceeds one phase at a time; each phase is reviewed by the tech lead before the next starts.
 

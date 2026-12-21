@@ -62,3 +62,26 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **AI produced in this step:** decision text in `open-questions.md` and `CLAUDE.md`; `docs/plan.md` (DRAFT).
 
 **What I changed/rejected:** _(tech lead to fill after reviewing the plan)_
+
+---
+
+## 2026-12-21: Plan review, GitHub issues, implementation choices P-1 to P-10
+**Tool / model:** Claude on claude.ai (Claude Opus 5.5), with read access to the repo and, after the tech lead granted it, push access used only to create GitHub issues.
+
+**Delegated:** Turn the phased plan into GitHub issues; explain P-1 to P-10 so the tech lead could decide them; prepare the doc changes. No application code.
+
+**AI produced:**
+- GitHub issues #2 (plan approval) and #3 to #10 (Phases 0 to 7), labels `plan`, `MUST`/`SHOULD`/`NICE`, `phase-0`..`phase-7`, milestone "Keyloop submission (23 Dec 22:00 UTC+7)". Each issue has tasks, exit criteria with required evidence, branch name and the previous step.
+- Changes to `docs/plan.md` (status APPROVED, section 6 decisions, ground rules 6-7, task wording for P-1/P-2/P-5/P-6/P-7, one new risk), `CLAUDE.md` (two collaboration rules, P-1..P-10 list) and this entry. Handed over as files first; after review the tech lead asked the AI to commit this one change, under the tech lead's name, as a PR for review.
+
+**AI's own verification:**
+- Read CLAUDE.md, plan.md, requirements.md, open-questions.md before drafting the issues; dry-ran the issue script, then checked every created issue's labels, milestone and body through the GitHub API.
+- Checked the 409 reason names in OQ-6/OQ-20 before adding them to P-9.
+
+**Issues / surprises:**
+- The AI's first recommendation for P-5 (`TEST_DB_URL`) was driven by its own sandbox lacking Docker, not by the project's needs. Dropped once the tech lead said development happens locally with Docker.
+- Issues created through the Claude GitHub app show a "via Claude" marker; kept as is, consistent with documenting AI use.
+
+**What I changed/rejected:** _(tech lead to fill)_ e.g. P-1 kept Lombok instead of records; P-2 JPQL instead of native SQL; P-5 rejected; P-6 `json` profile; new rule that the AI never commits.
+
+**Decisions made:** P-1 to P-10 (plan section 6).
