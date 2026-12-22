@@ -12,6 +12,9 @@ COPY mvnw pom.xml ./
 COPY .mvn .mvn
 RUN ./mvnw -B -q dependency:go-offline
 
+# lombok.config makes @RequiredArgsConstructor copy @Qualifier (TransactionConfig templates); without it the
+# context cannot choose between the two TransactionTemplate beans.
+COPY lombok.config ./
 COPY src src
 RUN ./mvnw -B -q package -DskipTests
 

@@ -1,6 +1,7 @@
 package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.time.LocalDate;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.DayAvailabilityResponse;
@@ -10,17 +11,12 @@ import vuluu.com.keyloopservicescheduler.booking.web.dto.DayAvailabilityResponse
  * is {@link SlotFinder#day}, the same engine the 409 suggestions use (D4-3).
  */
 @Service
+@RequiredArgsConstructor
 public class AvailabilityService {
 
   private final SchedulingDataLoader loader;
   private final SlotFinder slotFinder;
   private final AppointmentMapper mapper;
-
-  public AvailabilityService(SchedulingDataLoader loader, SlotFinder slotFinder, AppointmentMapper mapper) {
-    this.loader = loader;
-    this.slotFinder = slotFinder;
-    this.mapper = mapper;
-  }
 
   /**
    * F4.3 unknown dealership, service type or vehicle -> 404; F4.4-F4.6 every bookable start of the local day. A day

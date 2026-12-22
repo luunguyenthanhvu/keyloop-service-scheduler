@@ -500,3 +500,31 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **What I changed/rejected:** _to be filled by the tech lead_
 
 **Decisions made:** R4-1 (loader), R4-2 (`cancelledAt` null), R4-3 (shared DTO + ArchUnit rule).
+
+## 2026-12-22: Phase 4 review, Lombok constructors before merge (PR #16)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Pushed to PR #16 at the tech lead's request (P-10 exception).
+
+**Delegated:** the tech lead will merge PR #16 without running `docker compose run --rm test` himself (no machine available), and asked to replace the hand-written constructors with Lombok because they are too long.
+
+**AI produced:**
+- `@RequiredArgsConstructor` on the 9 Spring beans that only assigned fields: `AvailabilityChecker`, `AvailabilityService`, `BookingRules`, `BookingService`, `CancellationService`, `SchedulingDataLoader`, `SlotFinder`, `AppointmentController`, `AvailabilityController` (about 100 lines removed). Field order kept, so the generated constructors have the same parameter order as before.
+- `BookingService` and `CancellationService` built their `TransactionTemplate`s inside the constructor. These are now two beans in `common/config/TransactionConfig` (`readOnlyTx`: read-only; `readCommittedTx`: READ COMMITTED), with the same settings, injected with `@Qualifier`. `lombok.config` copies `@Qualifier` to the generated constructor parameter. Static factories `TransactionConfig.readOnly/readCommitted` let `BookingServiceTest` build the same templates on its mock.
+- Enums and `BusinessException` keep their constructors, because they do more than assign fields.
+- Fixed one javadoc line over 120 columns in `AppointmentController`.
+- Docs: CLAUDE.md (P-1 revised, R4-4, package notes), c4-3 (`common/config`).
+
+**AI's own verification:**
+- `./mvnw verify`: surefire `Tests run: 191, Failures: 0`, failsafe `Tests run: 107, Failures: 0`, BUILD SUCCESS. The test counts are unchanged, so no test was removed or altered except the `BookingServiceTest` constructor call.
+- `javap` on `CancellationService` shows `@Qualifier(value="readCommittedTx")` on the constructor parameter. The context resolves the two templates by qualifier, not by luck of parameter names.
+- `BookingConcurrencyIT` + `CancelConcurrencyIT`: 3 runs in a row green.
+
+**Issues / surprises:**
+- The first unit-test run failed because the Docker daemon of the AI session had stopped (Testcontainers), not because of the change. It passed after a daemon restart.
+- The Dockerfile copied only `src`, so the image would have been built without `lombok.config`. A copy of the exact Docker build context (`mvnw`, `pom.xml`, `.mvn`, `src`) failed to start the context with `expected single matching bean but found 2: readOnlyTx,readCommittedTx`. Fixed by `COPY lombok.config ./` in the Dockerfile; the same build context with `lombok.config` starts (`KeyloopServiceSchedulerApplicationTests` 1/1). The image itself was not built (see Not verified).
+
+**Not verified:** `docker compose run --rm test` (the tech lead merges without it, by his decision); diagram rendering on GitHub.
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** R4-4 (Lombok `@RequiredArgsConstructor` on Spring beans, transaction templates as beans).
+

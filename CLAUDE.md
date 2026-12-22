@@ -73,7 +73,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [OQ-26] Spring Boot latest stable 4.x (not 4.0); 45-minute dependency spike first (2026-12-21)
 
 ## Agreed implementation choices (plan section 6)
-- [P-1] Keep Lombok on entities; no `@Data` on entities; remove devtools (2026-12-21). Revised: DTOs are Java records (2026-12-21, Phase 2)
+- [P-1] Keep Lombok on entities; no `@Data` on entities; remove devtools (2026-12-21). Revised: DTOs are Java records (2026-12-21, Phase 2). Revised 2026-12-22 (Phase 4 review, R4-4): Spring beans use Lombok `@RequiredArgsConstructor` instead of hand-written constructors; the transaction templates are beans in `common/config/TransactionConfig`, injected with `@Qualifier` (copied to the constructor by `lombok.config`)
 - [P-2] JPQL overlap `startAt < :end AND endAt > :start`; native SQL only when JPQL cannot express it, reason written next to it (2026-12-21)
 - [P-3] `BookingAttemptListener` test seam, no-op in production (2026-12-21)
 - [P-4] Natural race test with ~100 ms pre-insert delay, test-only via P-3 (2026-12-21)
@@ -95,6 +95,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [R4-1] Phase 4 review: `SchedulingDataLoader` holds every read of the scheduling flows, `SlotFinder` only computes; `BookingService` uses the loader for duration and opening hours (2026-12-22)
 - [R4-2] Phase 4 review: `cancelledAt` stays `null` (key present) while CONFIRMED (2026-12-22)
 - [R4-3] Phase 4 review: `suggestedStartTimes` typed with the shared DTO `common/web/dto/StartTimeResponse`; ArchUnit rule `common` must not depend on `booking` (2026-12-22)
+- [R4-4] Phase 4 review: `@RequiredArgsConstructor` on Spring beans (services, components, controllers); `TransactionConfig` beans `readOnlyTx` / `readCommittedTx` with the same settings as before (2026-12-22)
 
 ## Package structure (P-8 revised, P-11)
 Base package `vuluu.com.keyloopservicescheduler` (unchanged).
@@ -102,12 +103,13 @@ Base package `vuluu.com.keyloopservicescheduler` (unchanged).
 booking/web/          controllers + dto/ (request/response records); validation with jakarta.validation
 booking/service/      services, BookingRules, AvailabilityChecker, CandidateOrdering, entity<->DTO mappers
 domain/               JPA entities + Spring Data repositories, shared by all features
-common/config/        Spring config (Clock bean, ...)
+common/config/        Spring config (Clock bean, TransactionConfig: readOnlyTx / readCommittedTx templates)
 common/error/         ErrorCode (single catalogue, P-9: code + Category + status + message), Resource,
                       BusinessException, one @RestControllerAdvice (RFC 9457 + code)
 common/web/dto/       response DTO records shared by features and common/error (StartTimeResponse)
 common/observability/ request id, logging, metrics (Phase 5)
 ```
+- Spring beans take dependencies through Lombok `@RequiredArgsConstructor` on `private final` fields (R4-4); add a hand-written constructor only when it does more than assign fields.
 - DTOs are `record`s. Entities never leave `booking/service`; services return DTOs. Mappers are hand-written (no MapStruct) and live in `booking/service`.
 - `booking/web` must not depend on `domain`; `domain` must not depend on `booking`; `common` must not depend on `booking`. Enforced by `ArchitectureTest`.
 - Database reads of the scheduling flows go through `booking/service/SchedulingDataLoader`; `SlotFinder` only computes (Phase 4 review).

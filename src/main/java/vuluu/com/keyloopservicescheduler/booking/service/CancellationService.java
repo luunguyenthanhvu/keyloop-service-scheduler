@@ -2,11 +2,12 @@ package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
+import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
 import vuluu.com.keyloopservicescheduler.common.error.Resource;
@@ -24,23 +25,15 @@ import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
  * ({@code WHERE status = 'CONFIRMED'}); nothing else is written.
  */
 @Service
+@RequiredArgsConstructor
 public class CancellationService {
 
   private final AppointmentRepository appointments;
   private final BookingRules rules;
   private final AppointmentMapper mapper;
   private final BookingAttemptListener listener;
+  @Qualifier(TransactionConfig.READ_COMMITTED)
   private final TransactionTemplate writeTx;
-
-  public CancellationService(AppointmentRepository appointments, BookingRules rules, AppointmentMapper mapper,
-      BookingAttemptListener listener, PlatformTransactionManager transactionManager) {
-    this.appointments = appointments;
-    this.rules = rules;
-    this.mapper = mapper;
-    this.listener = listener;
-    this.writeTx = new TransactionTemplate(transactionManager);
-    this.writeTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-  }
 
   public AppointmentResponse cancel(long appointmentId) {
     return writeTx.execute(status -> {

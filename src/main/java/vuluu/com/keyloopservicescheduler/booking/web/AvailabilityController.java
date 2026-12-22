@@ -2,6 +2,7 @@ package vuluu.com.keyloopservicescheduler.booking.web;
 
 import jakarta.validation.constraints.Positive;
 import java.time.LocalDate;
+import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,13 +18,10 @@ import vuluu.com.keyloopservicescheduler.booking.web.dto.DayAvailabilityResponse
  */
 @RestController
 @RequestMapping("/api/v1/dealerships")
+@RequiredArgsConstructor
 public class AvailabilityController {
 
   private final AvailabilityService availabilityService;
-
-  public AvailabilityController(AvailabilityService availabilityService) {
-    this.availabilityService = availabilityService;
-  }
 
   /** F4.1-F4.2: missing or invalid parameters -> 400 INVALID_REQUEST; 404 for unknown references (D4-4). */
   @GetMapping("/{id}/availability")

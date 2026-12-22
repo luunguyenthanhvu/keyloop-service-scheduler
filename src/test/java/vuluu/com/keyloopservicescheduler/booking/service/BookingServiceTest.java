@@ -45,6 +45,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
@@ -101,13 +102,15 @@ class BookingServiceTest {
   @BeforeEach
   void setUp() {
     BookingRules rules = new BookingRules(Clock.fixed(NOW, ZoneOffset.UTC));
-    // Real data loader and slot engine on the same mocks: duration and opening hours come from the loader (D4-3); the
-    // busy-time queries are unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is tested at API level).
+    // Real data loader and slot engine on the same mocks: duration and opening hours come from the loader (D4-3);
+    // the busy-time queries are unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is
+    // tested at API level). Transaction templates with the production settings, on the mocked manager.
     SchedulingDataLoader loader = new SchedulingDataLoader(dealerships, serviceTypes, vehicles, openingHours, overrides,
         technicians, bays, appointments);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
         loader, new SlotFinder(loader, rules), rules, availability,
-        new ByIdCandidateOrdering(), new AppointmentMapper(), listener, txManager);
+        new ByIdCandidateOrdering(), new AppointmentMapper(), listener,
+        TransactionConfig.readOnly(txManager), TransactionConfig.readCommitted(txManager));
 
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
     when(dealerships.findById(1L)).thenReturn(Optional.of(london));

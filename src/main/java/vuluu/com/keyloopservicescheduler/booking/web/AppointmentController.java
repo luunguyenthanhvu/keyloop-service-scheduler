@@ -2,6 +2,7 @@ package vuluu.com.keyloopservicescheduler.booking.web;
 
 import jakarta.validation.Valid;
 import java.net.URI;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,18 +16,17 @@ import vuluu.com.keyloopservicescheduler.booking.service.CancellationService;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
 
-/** Booking and cancel endpoints (T2.5, OQ-16, T4.1 OQ-19). No logic here: validation by annotations, everything else in BookingService. */
+/**
+ * Booking and cancel endpoints (T2.5, OQ-16, T4.1 OQ-19). No logic here: validation by annotations, everything else
+ * in BookingService and CancellationService.
+ */
 @RestController
 @RequestMapping("/api/v1/appointments")
+@RequiredArgsConstructor
 public class AppointmentController {
 
   private final BookingService bookingService;
   private final CancellationService cancellationService;
-
-  public AppointmentController(BookingService bookingService, CancellationService cancellationService) {
-    this.bookingService = bookingService;
-    this.cancellationService = cancellationService;
-  }
 
   /** 201 + Location; 400/404/409/422 as RFC 9457 problem details (OQ-22). */
   @PostMapping

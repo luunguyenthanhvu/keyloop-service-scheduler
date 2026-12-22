@@ -2,6 +2,7 @@ package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.time.Instant;
 import java.util.List;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.Resource;
@@ -24,6 +25,7 @@ import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
  * slot engine (F4.3, F4.5). {@link SlotFinder} itself only computes. Must run inside a transaction.
  */
 @Component
+@RequiredArgsConstructor
 public class SchedulingDataLoader {
 
   private final DealershipRepository dealerships;
@@ -34,25 +36,6 @@ public class SchedulingDataLoader {
   private final TechnicianRepository technicians;
   private final ServiceBayRepository bays;
   private final AppointmentRepository appointments;
-
-  public SchedulingDataLoader(
-      DealershipRepository dealerships,
-      ServiceTypeRepository serviceTypes,
-      VehicleRepository vehicles,
-      DealershipOpeningHoursRepository openingHours,
-      DealershipServiceDurationRepository durationOverrides,
-      TechnicianRepository technicians,
-      ServiceBayRepository bays,
-      AppointmentRepository appointments) {
-    this.dealerships = dealerships;
-    this.serviceTypes = serviceTypes;
-    this.vehicles = vehicles;
-    this.openingHours = openingHours;
-    this.durationOverrides = durationOverrides;
-    this.technicians = technicians;
-    this.bays = bays;
-    this.appointments = appointments;
-  }
 
   /**
    * F4.3 / F5.3: the search inputs; unknown dealership, service type or vehicle -> 404, in the BR-2 order (D4-4).

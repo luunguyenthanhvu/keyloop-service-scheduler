@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.domain.BusyTime;
 
@@ -27,15 +28,11 @@ import vuluu.com.keyloopservicescheduler.domain.BusyTime;
  * <p>Must run inside a transaction (read-only is enough). Results are not reservations (OQ-7).
  */
 @Component
+@RequiredArgsConstructor
 public class SlotFinder {
 
   private final SchedulingDataLoader loader;
   private final BookingRules rules;
-
-  public SlotFinder(SchedulingDataLoader loader, BookingRules rules) {
-    this.loader = loader;
-    this.rules = rules;
-  }
 
   /** F4.4-F4.6: every bookable start of one local day, in time order (OQ-7, D4-4). A closed day costs no query. */
   public List<TimeSlot> day(SlotSearch search, LocalDate date) {

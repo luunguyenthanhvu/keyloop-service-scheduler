@@ -2,14 +2,15 @@ package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.util.List;
 import java.util.function.Supplier;
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
 import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
+import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
 import vuluu.com.keyloopservicescheduler.common.error.Resource;
@@ -49,6 +50,7 @@ import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
  * poisons the next one.
  */
 @Service
+@RequiredArgsConstructor
 public class BookingService {
 
   /** Insert attempts in total, the first included (OQ-17; raised from 3 to 10 by D3-4). */
@@ -71,44 +73,11 @@ public class BookingService {
   private final CandidateOrdering ordering;
   private final AppointmentMapper mapper;
   private final BookingAttemptListener attemptListener;
+  @Qualifier(TransactionConfig.READ_ONLY)
   private final TransactionTemplate readTx;
+  /** One READ COMMITTED transaction per insert attempt (OQ-17). */
+  @Qualifier(TransactionConfig.READ_COMMITTED)
   private final TransactionTemplate writeTx;
-
-  public BookingService(
-      DealershipRepository dealerships,
-      ServiceTypeRepository serviceTypes,
-      VehicleRepository vehicles,
-      CustomerRepository customers,
-      TechnicianRepository technicians,
-      ServiceBayRepository bays,
-      AppointmentRepository appointments,
-      SchedulingDataLoader loader,
-      SlotFinder slotFinder,
-      BookingRules rules,
-      AvailabilityChecker availability,
-      CandidateOrdering ordering,
-      AppointmentMapper mapper,
-      BookingAttemptListener attemptListener,
-      PlatformTransactionManager transactionManager) {
-    this.dealerships = dealerships;
-    this.serviceTypes = serviceTypes;
-    this.vehicles = vehicles;
-    this.customers = customers;
-    this.technicians = technicians;
-    this.bays = bays;
-    this.appointments = appointments;
-    this.loader = loader;
-    this.slotFinder = slotFinder;
-    this.rules = rules;
-    this.availability = availability;
-    this.ordering = ordering;
-    this.mapper = mapper;
-    this.attemptListener = attemptListener;
-    this.readTx = new TransactionTemplate(transactionManager);
-    this.readTx.setReadOnly(true);
-    this.writeTx = new TransactionTemplate(transactionManager);
-    this.writeTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-  }
 
   /**
    * Books an appointment or throws {@link BusinessException}. Every NOT_BOOKABLE, from the pre-check (F1.6) or from

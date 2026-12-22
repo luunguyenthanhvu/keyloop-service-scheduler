@@ -19,7 +19,7 @@ C4Component
         Component(shareddto, "common/web/dto", "Java records", "Response DTOs shared by features and common/error: StartTimeResponse (Phase 4 review)")
         Component(domain, "domain", "JPA entities + Spring Data repositories", "Shared by every feature; ddl-auto=validate (Phase 1); lockById row locks on vehicle, technician, bay (Phase 3) and appointment (cancel, Phase 4); day busy-time queries (Phase 4)")
         Component(error, "common/error", "@RestControllerAdvice", "ErrorCode catalogue (code, Category, status, message), BusinessException (+ suggestedStartTimes, Phase 4), RFC 9457 ProblemDetail with code (Phase 2)")
-        Component(config, "common/config", "Spring @Configuration", "Clock bean and other shared config (Phase 2)")
+        Component(config, "common/config", "Spring @Configuration", "Clock bean (Phase 2), TransactionConfig: read-only and READ COMMITTED TransactionTemplate beans (Phase 4 review)")
         Component(obs, "common/observability", "Servlet filter, Micrometer", "X-Request-Id, JSON logs, booking metrics (Phase 5)")
     }
 

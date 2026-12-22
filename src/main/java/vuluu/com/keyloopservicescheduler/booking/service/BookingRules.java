@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
@@ -16,13 +17,10 @@ import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
  * Order of {@link #validate}: grid (400), booking window (422), opening hours (422).
  */
 @Component
+@RequiredArgsConstructor
 public class BookingRules {
 
   private final Clock clock;
-
-  public BookingRules(Clock clock) {
-    this.clock = clock;
-  }
 
   /** BR-4 (OQ-4): the dealership's override if there is one, else the service type's default. */
   public static int durationMinutes(int defaultMinutes, Integer overrideMinutes) {
