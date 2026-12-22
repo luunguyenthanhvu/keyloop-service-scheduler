@@ -12,10 +12,12 @@ import vuluu.com.keyloopservicescheduler.booking.web.dto.DayAvailabilityResponse
 @Service
 public class AvailabilityService {
 
+  private final SchedulingDataLoader loader;
   private final SlotFinder slotFinder;
   private final AppointmentMapper mapper;
 
-  public AvailabilityService(SlotFinder slotFinder, AppointmentMapper mapper) {
+  public AvailabilityService(SchedulingDataLoader loader, SlotFinder slotFinder, AppointmentMapper mapper) {
+    this.loader = loader;
     this.slotFinder = slotFinder;
     this.mapper = mapper;
   }
@@ -26,7 +28,7 @@ public class AvailabilityService {
    */
   @Transactional(readOnly = true)
   public DayAvailabilityResponse day(long dealershipId, long serviceTypeId, LocalDate date, Long vehicleId) {
-    SlotFinder.Search search = slotFinder.search(dealershipId, serviceTypeId, vehicleId);
+    SlotSearch search = loader.search(dealershipId, serviceTypeId, vehicleId);
     return new DayAvailabilityResponse(dealershipId, serviceTypeId, vehicleId, date, search.zone().getId(),
         search.durationMinutes(), slotFinder.day(search, date).stream().map(mapper::toStartTime).toList());
   }

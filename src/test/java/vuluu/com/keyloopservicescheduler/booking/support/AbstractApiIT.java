@@ -5,13 +5,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import jakarta.persistence.EntityManagerFactory;
 import java.util.List;
-
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -24,6 +27,9 @@ import vuluu.com.keyloopservicescheduler.AbstractIntegrationTest;
  * booking-attempt listener (P-3).
  */
 @Import({FixedClockTestConfig.class, AttemptListenerTestConfig.class})
+@TestPropertySource(properties = {
+    "spring.jpa.properties.hibernate.generate_statistics=true",
+    "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=WARN"})
 public abstract class AbstractApiIT extends AbstractIntegrationTest {
 
   @Autowired
@@ -31,6 +37,14 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
 
   @Autowired
   protected JdbcTemplate jdbc;
+
+  /** The injected clock (OQ-21); back at {@link FixedClockTestConfig#NOW} before every test. */
+  @Autowired
+  protected TestClock clock;
+
+  /** Hibernate statistics, to count SQL statements (OQ-7, D4-6); enabled for the API tests only. */
+  @Autowired
+  protected EntityManagerFactory entityManagerFactory;
 
   /** The P-3 test seam; reset before every test. */
   @Autowired
@@ -44,6 +58,20 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
     fx = BookingFixture.fresh(jdbc);
     attempts.reset();
+    clock.reset();
+  }
+
+  /** Runs {@code action} and returns the number of SQL statements Hibernate prepared for it. */
+  protected long statementsFor(ThrowingRunnable action) throws Exception {
+    Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+    statistics.clear();
+    action.run();
+    return statistics.getPrepareStatementCount();
+  }
+
+  @FunctionalInterface
+  protected interface ThrowingRunnable {
+    void run() throws Exception;
   }
 
   protected ResultActions book(long vehicleId, long serviceTypeId, long dealershipId, String startTime)

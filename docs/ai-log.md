@@ -455,6 +455,48 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** rendering on GitHub; the Docker image build and `docker compose run --rm test` (Docker Hub rate limit); the autumn DST day at API level (beyond the fixed clock's horizon, covered in `SlotFinderTest`); suggestions query count measured (stated from the code, not counted).
 
-**What I changed/rejected:** _to be filled by the tech lead_
+**What I changed/rejected:** (filled by the AI at the tech lead's request, from his decisions in the session)
+- F2: chose option (a): F2 stays inside F1 as F1.8a-F1.8f, `BookingConcurrencyIT` is its flow test.
+- D4-7: approved the AI's new decision: `OffsetDateTime` local times in the new shapes only; `AppointmentResponse` unchanged.
+- Approved the checklist: D4-1..D4-6 as recommended, the additive `cancelledAt`, the cancel test hook `afterCancelLock`.
+- Required: follow the cut order, do not cut or weaken any test without asking. Result: nothing cut; two 409-body tests only made stricter.
+- Asked the AI to commit, push and open PR #16 (P-10 exception).
+- Review of PR #16 (next entry): rejected the mixed `SlotFinder` (reads + computation) and the edits to Phase 3 code without a clear reason, which led to `SchedulingDataLoader` (R4-1); rejected `List<?>` in `BusinessException`, asking for a real DTO (R4-3); asked for API-level tests of the cases covered only by unit tests; kept `cancelledAt: null` (R4-2).
 
 **Decisions made:** tech lead chose F2 option (a) and D4-7 (offset local times in new shapes), and approved the checklist (D4-1..D4-6 as recommended, `cancelledAt`, cancel test hook).
+
+## 2026-12-22: Phase 4 review round on PR #16: data loader, shared DTO, API tests for the gaps
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Same branch, pushed to PR #16 at the tech lead's request (P-10 exception).
+
+**Delegated:** the tech lead's review of PR #16:
+1. Run `docker compose run --rm test`, or he adds the evidence himself.
+2. Why fix `cancelledAt`?
+3. Code organisation: data access belongs apart from the computation, and why was old code changed?
+4. Why is `cancelledAt` null?
+5. Use a DTO instead of `List<?>`, which also matters for a future UI.
+6. Test the two APIs properly at API level.
+7. Fill "What I changed/rejected".
+
+**AI produced:**
+- Answers: (2) the cancel body showed nanoseconds while PostgreSQL stores microseconds, so a client saw two different `cancelledAt` values for one cancellation; (3) Phase 3 code was changed to keep one copy of the duration and opening-hour lookups (D4-3) and to share the `BookingRules` predicates, with behaviour unchanged; (4) the appointment is not cancelled, and the key stays so the response shape is stable. Options for 3/4/5 put to the tech lead; he chose R4-1, R4-2, R4-3 (CLAUDE.md).
+- R4-1: `SchedulingDataLoader` (all reads: search inputs with 404s, duration, opening hours, per-day busy times); `SlotFinder` only computes; records `SlotSearch`, `DayLoad`; `BookingService` and `AvailabilityService` use the loader.
+- R4-3: `StartTimeResponse` moved to `common/web/dto`; `BusinessException` typed `List<StartTimeResponse>`; ArchUnit rule `commonDoesNotSeeFeatures`.
+- Tests: `TestClock` (adjustable, reset before each test) replaces the fixed clock bean; Hibernate statistics in the API tests (`statementsFor`). New: `AvailabilityApiIT` today-before-now, fall-back day 2027-10-31 through the API (both 01:30 starts book), statement counts; `CancelApiIT` started-by-the-clock, `cancelledAt` body equals GET with a nanosecond clock; `SuggestionsApiIT` +3 statements per extra open day.
+- Docs: f1, f4, f5 (loader participant, measured counts), c4-3, CLAUDE.md.
+
+**AI's own verification:**
+- `./mvnw verify` (host JDK 21, Testcontainers PostgreSQL 16): surefire `Tests run: 191, Failures: 0`, failsafe `Tests run: 107, Failures: 0`, BUILD SUCCESS (was 190 / 101).
+- `BookingConcurrencyIT` + `CancelConcurrencyIT`: 5 runs in a row green.
+- Statement counts (Hibernate statistics): listing a closed day 5, an open day with `vehicleId` 8 (+3: technicians, bays, vehicle), without `vehicleId` 6; the suggestion walk adds exactly 3 per extra open day loaded (16 -> 19). D4-6 / OQ-23 numbers are now measured, not only read from the code.
+- Mutation: `cancelledAt` without the microsecond truncation -> `CancelApiIT.cancelledAtMatchesGet` fails (`expected ...123456Z but was ...123456789Z`). Restored.
+- All Mermaid diagrams in `docs/architecture` parse.
+
+**Issues / surprises:**
+- Docker Hub still answered 429 for `eclipse-temurin:21-jre`; `21-jdk` pulled, which is enough for the compose `test` target. `mirror.gcr.io` is not allowed by this session's network settings.
+- A first statement-count test for suggestions only asserted "< 25"; dropped as too weak, replaced by the exact "+3 per extra open day" test.
+
+**Not verified:** `docker compose run --rm test` (the Docker Hub 429 is gone for the JDK image, but inside the build container Maven cannot reach repo.maven.apache.org through this session's proxy; making it work would need proxy/CA changes to the Dockerfile that do not belong in the repo, so the tech lead runs it); `docker compose up --build` (JRE image still 429); diagram rendering on GitHub.
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** R4-1 (loader), R4-2 (`cancelledAt` null), R4-3 (shared DTO + ArchUnit rule).

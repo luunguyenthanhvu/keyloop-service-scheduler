@@ -227,6 +227,88 @@ class AvailabilityApiIT extends AbstractApiIT {
   }
 
   @Nested
+  @DisplayName("T4.2/OQ-21/OQ-1: \"now\" and DST at API level (TestClock moved)")
+  class ClockAndDst {
+
+    @Test
+    @DisplayName("OQ-21/G1/D4-4: today's starts at or before now are not listed, and booking one gives 422")
+    void todayBeforeNow() throws Exception {
+      fx.technician("Tech", fx.generalSkill);
+      fx.bay("Bay", "GENERAL");
+      clock.set("2027-01-05T10:07:00Z");
+
+      List<String> starts = listedStarts(fx.london, fx.oil, TUE, null);
+
+      assertThat(starts.getFirst()).as("first start strictly after now, on the grid").isEqualTo("2027-01-05T10:15:00Z");
+      assertThat(starts).hasSize(24).doesNotContainAnyElementsOf(tue("08:00", "10:00"));
+      book(fx.vehicle1, fx.oil, fx.london, "2027-01-05T10:00:00Z")
+          .andExpect(status().isUnprocessableContent())
+          .andExpect(jsonPath("$.code").value("START_TIME_IN_PAST"));
+      book(fx.vehicle1, fx.oil, fx.london, starts.getFirst()).andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("OQ-1/OQ-5/D4-7: London fall-back day 2027-10-31 through the API: local 01:00-01:45 listed twice "
+        + "with different offsets, and both 01:30 starts book")
+    void fallBackDay() throws Exception {
+      fx.technician("Tech", fx.generalSkill);
+      fx.bay("Bay", "GENERAL");
+      fx.openingHours(fx.london, open(7, "00:00", "03:00"));
+      clock.set("2027-10-01T00:00:00Z");
+
+      String body = availability(fx.london, fx.oil, "2027-10-31", null)
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+      List<String> local = JsonPath.read(body, "$.startTimes[*].localStartTime");
+      List<String> utc = JsonPath.read(body, "$.startTimes[*].startTime");
+
+      assertThat(local).containsExactly(
+          "2027-10-31T00:00:00+01:00", "2027-10-31T00:15:00+01:00", "2027-10-31T00:30:00+01:00",
+          "2027-10-31T00:45:00+01:00", "2027-10-31T01:00:00+01:00", "2027-10-31T01:15:00+01:00",
+          "2027-10-31T01:30:00+01:00", "2027-10-31T01:45:00+01:00",
+          "2027-10-31T01:00:00Z", "2027-10-31T01:15:00Z", "2027-10-31T01:30:00Z", "2027-10-31T01:45:00Z",
+          "2027-10-31T02:00:00Z");
+      assertThat(utc).doesNotHaveDuplicates().hasSize(13);
+
+      // The two "01:30" are different instants, one hour apart: one technician can take both (back-to-back, OQ-2).
+      book(fx.vehicle1, fx.oil, fx.london, "2027-10-31T01:30:00+01:00")
+          .andExpect(status().isCreated())
+          .andExpect(jsonPath("$.startTime").value("2027-10-31T00:30:00Z"));
+      book(fx.vehicle3, fx.oil, fx.london, "2027-10-31T01:30:00Z")
+          .andExpect(status().isCreated())
+          .andExpect(jsonPath("$.startTime").value("2027-10-31T01:30:00Z"));
+    }
+  }
+
+  @Nested
+  @DisplayName("OQ-7/D4-6/OQ-23: SQL statements counted with Hibernate statistics")
+  class QueryCount {
+
+    @Test
+    @DisplayName("OQ-7: an open day costs exactly 3 more statements than a closed day (one per resource type), "
+        + "independent of how many starts are listed")
+    void threeQueriesPerOpenDay() throws Exception {
+      for (int i = 1; i <= 4; i++) {
+        long tech = fx.technician("Tech " + i, fx.generalSkill);
+        long bay = fx.bay("Bay " + i, "GENERAL");
+        fx.confirmed(tech, bay, i % 2 == 0 ? fx.vehicle1 : fx.vehicle2,
+            "2027-01-05T%02d:00:00Z".formatted(i + 7), "2027-01-05T%02d:30:00Z".formatted(i + 7));
+      }
+
+      long closed = statementsFor(() -> availability(fx.london, fx.oil, "2027-01-09", fx.vehicle1)
+          .andExpect(status().isOk()));
+      long open = statementsFor(() -> availability(fx.london, fx.oil, TUE, fx.vehicle1)
+          .andExpect(status().isOk()));
+      long openNoVehicle = statementsFor(() -> availability(fx.london, fx.oil, TUE, null)
+          .andExpect(status().isOk()));
+
+      System.out.printf("OQ-7 statements: closed day %d, open day %d, open day without vehicle %d%n",
+          closed, open, openNoVehicle);
+      assertThat(open - closed).as("technicians + bays + vehicle, not one query per slot").isEqualTo(3);
+      assertThat(openNoVehicle).as("no vehicle query and no vehicle lookup without vehicleId").isEqualTo(open - 2);
+    }
+  }
+
+  @Nested
   @DisplayName("T4.3/OQ-7/D4-3: every listed start can be booked, and only those")
   class ListedMeansBookable {
 

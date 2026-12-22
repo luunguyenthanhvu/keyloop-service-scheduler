@@ -25,14 +25,13 @@ class SlotFinderTest {
 
   static final ZoneId LONDON = ZoneId.of("Europe/London");
 
-  /** Only {@code candidates} is used here, which needs nothing but the rules (no repositories). */
+  /** Only {@code candidates} is used here, which needs nothing but the rules: no data loader. */
   static SlotFinder engine(String now) {
-    return new SlotFinder(null, null, null, null, null, null, null, null,
-        new BookingRules(Clock.fixed(Instant.parse(now), ZoneOffset.UTC)));
+    return new SlotFinder(null, new BookingRules(Clock.fixed(Instant.parse(now), ZoneOffset.UTC)));
   }
 
-  static SlotFinder.Search search(int minutes, List<OpeningInterval> hours) {
-    return new SlotFinder.Search(1, 10, null, LONDON, minutes, 100, BayType.GENERAL, hours);
+  static SlotSearch search(int minutes, List<OpeningInterval> hours) {
+    return new SlotSearch(1, 10, null, LONDON, minutes, 100, BayType.GENERAL, hours);
   }
 
   static OpeningInterval open(DayOfWeek day, String opens, String closes) {
@@ -176,7 +175,7 @@ class SlotFinderTest {
     @Test
     @DisplayName("T4.2/OQ-2: the only technician busy 09:00-10:00 removes exactly the overlapping starts")
     void busyTechnician() {
-      var load = new SlotFinder.DayLoad(List.of(busy(1, "09:00", "10:00")), List.of(idle(5)), List.of());
+      var load = new DayLoad(List.of(busy(1, "09:00", "10:00")), List.of(idle(5)), List.of());
 
       assertThat(SlotFinder.free(List.of(slot("08:00", "09:00"), nine, nineThirty, ten), load))
           .containsExactly(slot("08:00", "09:00"), ten);
@@ -185,7 +184,7 @@ class SlotFinderTest {
     @Test
     @DisplayName("BR-7/T4.2: a second free technician keeps the start")
     void secondTechnician() {
-      var load = new SlotFinder.DayLoad(List.of(busy(1, "09:00", "10:00"), idle(2)), List.of(idle(5)), List.of());
+      var load = new DayLoad(List.of(busy(1, "09:00", "10:00"), idle(2)), List.of(idle(5)), List.of());
 
       assertThat(SlotFinder.free(List.of(nine), load)).containsExactly(nine);
     }
@@ -194,18 +193,18 @@ class SlotFinderTest {
     @DisplayName("BR-8/T4.2: a busy bay removes the start; no qualified technician or no bay at all -> nothing")
     void bays() {
       assertThat(SlotFinder.free(List.of(nine, ten),
-          new SlotFinder.DayLoad(List.of(idle(1)), List.of(busy(5, "08:45", "09:15")), List.of())))
+          new DayLoad(List.of(idle(1)), List.of(busy(5, "08:45", "09:15")), List.of())))
           .containsExactly(ten);
-      assertThat(SlotFinder.free(List.of(nine), new SlotFinder.DayLoad(List.of(), List.of(idle(5)), List.of())))
+      assertThat(SlotFinder.free(List.of(nine), new DayLoad(List.of(), List.of(idle(5)), List.of())))
           .isEmpty();
-      assertThat(SlotFinder.free(List.of(nine), new SlotFinder.DayLoad(List.of(idle(1)), List.of(), List.of())))
+      assertThat(SlotFinder.free(List.of(nine), new DayLoad(List.of(idle(1)), List.of(), List.of())))
           .isEmpty();
     }
 
     @Test
     @DisplayName("BR-9/OQ-20/T4.2: the vehicle's own appointment removes overlapping starts")
     void vehicle() {
-      var load = new SlotFinder.DayLoad(List.of(idle(1)), List.of(idle(5)), List.of(busy(20, "09:30", "10:30")));
+      var load = new DayLoad(List.of(idle(1)), List.of(idle(5)), List.of(busy(20, "09:30", "10:30")));
 
       assertThat(SlotFinder.free(List.of(slot("08:00", "09:00"), nine, ten, slot("10:30", "11:30")), load))
           .containsExactly(slot("08:00", "09:00"), slot("10:30", "11:30"));

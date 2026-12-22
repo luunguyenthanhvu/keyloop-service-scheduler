@@ -9,7 +9,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
-import vuluu.com.keyloopservicescheduler.booking.web.dto.StartTimeResponse;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
 import vuluu.com.keyloopservicescheduler.common.error.Resource;
@@ -64,6 +64,7 @@ public class BookingService {
   private final TechnicianRepository technicians;
   private final ServiceBayRepository bays;
   private final AppointmentRepository appointments;
+  private final SchedulingDataLoader loader;
   private final SlotFinder slotFinder;
   private final BookingRules rules;
   private final AvailabilityChecker availability;
@@ -81,6 +82,7 @@ public class BookingService {
       TechnicianRepository technicians,
       ServiceBayRepository bays,
       AppointmentRepository appointments,
+      SchedulingDataLoader loader,
       SlotFinder slotFinder,
       BookingRules rules,
       AvailabilityChecker availability,
@@ -95,6 +97,7 @@ public class BookingService {
     this.technicians = technicians;
     this.bays = bays;
     this.appointments = appointments;
+    this.loader = loader;
     this.slotFinder = slotFinder;
     this.rules = rules;
     this.availability = availability;
@@ -126,8 +129,7 @@ public class BookingService {
   /** F5.2-F5.4: the next {@value #SUGGESTION_COUNT} bookable starts after the desired one, for the same vehicle. */
   private List<StartTimeResponse> suggestions(CreateAppointmentRequest request) {
     return readTx.execute(status -> {
-      SlotFinder.Search search =
-          slotFinder.search(request.dealershipId(), request.serviceTypeId(), request.vehicleId());
+      SlotSearch search = loader.search(request.dealershipId(), request.serviceTypeId(), request.vehicleId());
       return slotFinder.suggestions(search, request.startTime().toInstant(), SUGGESTION_COUNT).stream()
           .map(mapper::toStartTime)
           .toList();
@@ -199,10 +201,10 @@ public class BookingService {
     // BR-4 (OQ-4): duration and end computed here.
     // The lookups are shared with the slot engine, so listing and booking resolve the same duration and hours (D4-3).
     TimeSlot slot = BookingRules.slot(request.startTime(), dealership.zoneId(),
-        slotFinder.durationMinutes(dealership.getId(), serviceType));
+        loader.durationMinutes(dealership.getId(), serviceType));
 
     // BR-3, BR-5, BR-6.
-    rules.validate(slot, slotFinder.openingIntervals(dealership.getId()));
+    rules.validate(slot, loader.openingIntervals(dealership.getId()));
 
     // BR-7, BR-8, BR-9. G3: any vehicle may be booked at any dealership.
     AvailabilityResult result = availability.check(dealership.getId(), serviceType, vehicle.getId(), slot);

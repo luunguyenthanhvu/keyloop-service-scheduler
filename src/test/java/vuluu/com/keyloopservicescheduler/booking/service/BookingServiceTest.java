@@ -101,12 +101,12 @@ class BookingServiceTest {
   @BeforeEach
   void setUp() {
     BookingRules rules = new BookingRules(Clock.fixed(NOW, ZoneOffset.UTC));
-    // Real slot engine on the same mocks: duration and opening hours come from it (D4-3); the busy-time queries are
-    // unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is tested at API level).
-    SlotFinder slotFinder = new SlotFinder(dealerships, serviceTypes, vehicles, openingHours, overrides, technicians,
-        bays, appointments, rules);
+    // Real data loader and slot engine on the same mocks: duration and opening hours come from the loader (D4-3); the
+    // busy-time queries are unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is tested at API level).
+    SchedulingDataLoader loader = new SchedulingDataLoader(dealerships, serviceTypes, vehicles, openingHours, overrides,
+        technicians, bays, appointments);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
-        slotFinder, rules, availability,
+        loader, new SlotFinder(loader, rules), rules, availability,
         new ByIdCandidateOrdering(), new AppointmentMapper(), listener, txManager);
 
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());

@@ -1,6 +1,7 @@
 package vuluu.com.keyloopservicescheduler.common.error;
 
 import java.util.List;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 
 /**
  * A request refused for a known reason. The message always comes from {@link ErrorCode#format}: there is no
@@ -12,7 +13,7 @@ public class BusinessException extends RuntimeException {
   private final List<ErrorCode> reasons;
   private final Long conflictingAppointmentId;
   /** Null: no {@code suggestedStartTimes} property. Empty: the property is {@code []} (OQ-6, D4-5). */
-  private final List<?> suggestedStartTimes;
+  private final List<StartTimeResponse> suggestedStartTimes;
 
   /** A refusal with the code's message; {@code args} fill its template. */
   public BusinessException(ErrorCode code, Object... args) {
@@ -31,7 +32,7 @@ public class BusinessException extends RuntimeException {
     this.suggestedStartTimes = null;
   }
 
-  private BusinessException(BusinessException original, List<?> suggestedStartTimes) {
+  private BusinessException(BusinessException original, List<StartTimeResponse> suggestedStartTimes) {
     super(original.getMessage());
     this.code = original.code;
     this.reasons = original.reasons;
@@ -54,10 +55,10 @@ public class BusinessException extends RuntimeException {
   }
 
   /**
-   * The same refusal with {@code suggestedStartTimes} (OQ-6, T4.4, D4-5); only for NOT_BOOKABLE. Typed {@code List<?>}
-   * so this package does not depend on a feature's DTO records; the handler renders the elements as they are.
+   * The same refusal with {@code suggestedStartTimes} (OQ-6, T4.4, D4-5); only for NOT_BOOKABLE. Typed with the shared
+   * {@link StartTimeResponse} DTO (common/web/dto), so this package does not depend on a feature.
    */
-  public BusinessException withSuggestedStartTimes(List<?> suggestions) {
+  public BusinessException withSuggestedStartTimes(List<StartTimeResponse> suggestions) {
     if (code != ErrorCode.NOT_BOOKABLE) {
       throw new IllegalArgumentException("suggestedStartTimes belong only to NOT_BOOKABLE, not " + code);
     }
@@ -77,7 +78,7 @@ public class BusinessException extends RuntimeException {
   }
 
   /** Null when the response has no {@code suggestedStartTimes} property. */
-  public List<?> suggestedStartTimes() {
+  public List<StartTimeResponse> suggestedStartTimes() {
     return suggestedStartTimes;
   }
 }

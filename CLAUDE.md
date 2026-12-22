@@ -39,7 +39,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - Test dependency ArchUnit 1.5.1 (P-11). `common/observability` is still only a `package-info.java` (Phase 5).
 - Phase 2 API: `POST /api/v1/appointments`, `GET /api/v1/appointments/{id}`. `spring.jackson.deserialization.fail-on-unknown-properties=true`.
 - Phase 3 concurrency: `BookingService.insertWithRetry` makes up to 10 insert attempts; after a clash the replacement is a random free id (`CandidateOrdering.replacement`, D3-4). The read-back runs outside the retry. `ExclusionViolationClassifier` maps 23P01 + constraint name / 40P01 from `PSQLException` to `ResourceClash` (PostgreSQL driver is compile scope for this). Row locks `lockById` (PESSIMISTIC_WRITE) on Vehicle/Technician/ServiceBay repositories. Test seam `BookingAttemptListener` (`NoOpBookingAttemptListener` in production; tests use `RecordingAttemptListener` via `AttemptListenerTestConfig`, imported by `AbstractApiIT`). Race tests in `BookingConcurrencyIT`.
-- Phase 4 API: `POST /api/v1/appointments/{id}/cancel` (`CancellationService`: row lock `AppointmentRepository.lockById`, 404 -> 409 `APPOINTMENT_ALREADY_CANCELLED` -> 422 `APPOINTMENT_ALREADY_STARTED`, 200 `AppointmentResponse` with `cancelledAt`); `GET /api/v1/dealerships/{id}/availability?serviceTypeId=&date=[&vehicleId=]` (`AvailabilityController` in `booking/web`, `AvailabilityService`). One slot engine `SlotFinder` (candidates from `SlotGrid` + `BookingRules.isWithinWindow` + `BookingRules.fitsOneInterval`, one busy-time query per resource type per day, overlap in memory with `TimeSlot.overlaps`) feeds the listing and `suggestedStartTimes` (<= 3) on every 409 NOT_BOOKABLE (`BookingService.book` wraps them in one place, fresh read-only transaction). New response shapes use local times with offset (`OffsetDateTime`, D4-7); `AppointmentResponse` keeps `LocalDateTime` + `timeZone`. Test seam `BookingAttemptListener.afterCancelLock` (delay in `RecordingAttemptListener.cancelDelay`).
+- Phase 4 API: `POST /api/v1/appointments/{id}/cancel` (`CancellationService`: row lock `AppointmentRepository.lockById`, 404 -> 409 `APPOINTMENT_ALREADY_CANCELLED` -> 422 `APPOINTMENT_ALREADY_STARTED`, 200 `AppointmentResponse` with `cancelledAt`); `GET /api/v1/dealerships/{id}/availability?serviceTypeId=&date=[&vehicleId=]` (`AvailabilityController` in `booking/web`, `AvailabilityService`). `SchedulingDataLoader` does every read (search inputs with 404s, duration and opening hours also for `BookingService`, one busy-time query per resource type per day). One slot engine `SlotFinder` (candidates from `SlotGrid` + `BookingRules.isWithinWindow` + `BookingRules.fitsOneInterval`, overlap in memory with `TimeSlot.overlaps`) feeds the listing and `suggestedStartTimes` (<= 3) on every 409 NOT_BOOKABLE (`BookingService.book` wraps them in one place, fresh read-only transaction). New response shapes use local times with offset (`OffsetDateTime`, D4-7); `StartTimeResponse` lives in `common/web/dto` and types `BusinessException.suggestedStartTimes`. `AppointmentResponse` keeps `LocalDateTime` + `timeZone`; `cancelledAt` is `null` while CONFIRMED (key always present). Test seam `BookingAttemptListener.afterCancelLock` (delay in `RecordingAttemptListener.cancelDelay`). API tests use `TestClock` (fixed at 2027-01-04T00:00Z, reset before each test, `clock.set(...)` to move it) and Hibernate statistics (`statementsFor`) to count SQL.
 - Tests: unit tests `*Test` run by surefire; `*IT` (API tests, `FxFlowIT`) run by failsafe (declared in `pom.xml`, configured by the Boot parent). Both run in `./mvnw verify`.
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
@@ -92,6 +92,9 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [D4-5] Every NOT_BOOKABLE 409 carries `suggestedStartTimes` (with the request's vehicle; `[]` if none); 400/404/422 none; race path computed after the loop in a fresh read-only tx (2026-12-22)
 - [D4-6] Suggestions walk day by day, stop at 3 or the horizon; worst case 3 x 91 queries; stop early when no qualified technician or bay exists (2026-12-22)
 - [D4-7] New response shapes (listing, suggestions) carry `localStartTime`/`localEndTime` as `OffsetDateTime`; `AppointmentResponse` unchanged (2026-12-22)
+- [R4-1] Phase 4 review: `SchedulingDataLoader` holds every read of the scheduling flows, `SlotFinder` only computes; `BookingService` uses the loader for duration and opening hours (2026-12-22)
+- [R4-2] Phase 4 review: `cancelledAt` stays `null` (key present) while CONFIRMED (2026-12-22)
+- [R4-3] Phase 4 review: `suggestedStartTimes` typed with the shared DTO `common/web/dto/StartTimeResponse`; ArchUnit rule `common` must not depend on `booking` (2026-12-22)
 
 ## Package structure (P-8 revised, P-11)
 Base package `vuluu.com.keyloopservicescheduler` (unchanged).
@@ -102,10 +105,12 @@ domain/               JPA entities + Spring Data repositories, shared by all fea
 common/config/        Spring config (Clock bean, ...)
 common/error/         ErrorCode (single catalogue, P-9: code + Category + status + message), Resource,
                       BusinessException, one @RestControllerAdvice (RFC 9457 + code)
+common/web/dto/       response DTO records shared by features and common/error (StartTimeResponse)
 common/observability/ request id, logging, metrics (Phase 5)
 ```
 - DTOs are `record`s. Entities never leave `booking/service`; services return DTOs. Mappers are hand-written (no MapStruct) and live in `booking/service`.
-- `booking/web` must not depend on `domain`; `domain` must not depend on `booking`. Enforced by `ArchitectureTest`.
+- `booking/web` must not depend on `domain`; `domain` must not depend on `booking`; `common` must not depend on `booking`. Enforced by `ArchitectureTest`.
+- Database reads of the scheduling flows go through `booking/service/SchedulingDataLoader`; `SlotFinder` only computes (Phase 4 review).
 - Time-based rules take an injected `Clock`, never `Instant.now()`.
 - Errors: every code, its group (`ErrorCode.Category`: VALIDATION 400, NOT_FOUND 404, CONFLICT 409, CONFLICT_REASON, BUSINESS_RULE 422, INTERNAL 500) and its message template live only in `common/error/ErrorCode.java`. Throw `new BusinessException(code, args...)`; no free-text messages. Only `common/error` builds `ProblemDetail` (ArchitectureTest); `ErrorCodeTest` pins the classification.
 - Style: `.editorconfig` (UTF-8, LF, 2-space indent, 120 columns). Every test `@DisplayName` names its REQ/OQ/BR/P id.

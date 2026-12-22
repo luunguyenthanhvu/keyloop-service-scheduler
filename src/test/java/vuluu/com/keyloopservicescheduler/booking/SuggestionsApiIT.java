@@ -111,6 +111,26 @@ class SuggestionsApiIT extends AbstractApiIT {
   }
 
   @Test
+  @DisplayName("D4-6/OQ-23: each extra open day the suggestion walk loads costs exactly 3 statements; the closed "
+      + "weekend costs none")
+  void suggestionCostPerDay() throws Exception {
+    long tech = fx.technician("Only technician", fx.generalSkill);
+    long bay = fx.bay("Only bay", "GENERAL");
+    // Walk from Friday 16:00: Friday has no later candidate and the weekend is closed (no query). First run: Monday
+    // has free starts (1 day loaded). Then Monday is booked full, so the walk loads Monday and Tuesday (2 days).
+    fx.confirmed(tech, bay, fx.vehicle2, "2027-01-08T16:00:00Z", "2027-01-08T17:00:00Z");
+    long oneDay = statementsFor(() -> suggested(book(fx.vehicle3, fx.oil, fx.london, "2027-01-08T16:00:00Z")));
+    fx.confirmed(tech, bay, fx.vehicle2, "2027-01-11T08:00:00Z", "2027-01-11T17:00:00Z");
+
+    long twoDays = statementsFor(() -> assertThat(suggested(
+        book(fx.vehicle3, fx.oil, fx.london, "2027-01-08T16:00:00Z")))
+        .containsExactly("2027-01-12T08:00:00Z", "2027-01-12T08:15:00Z", "2027-01-12T08:30:00Z"));
+
+    System.out.printf("D4-6 statements: walk loading 1 open day %d, 2 open days %d%n", oneDay, twoDays);
+    assertThat(twoDays - oneDay).as("one more open day loaded = technicians + bays + vehicle").isEqualTo(3);
+  }
+
+  @Test
   @DisplayName("D4-5: 400, 404 and 422 get no suggestedStartTimes")
   void onlyOnConflicts() throws Exception {
     fx.technician("Tech", fx.generalSkill);

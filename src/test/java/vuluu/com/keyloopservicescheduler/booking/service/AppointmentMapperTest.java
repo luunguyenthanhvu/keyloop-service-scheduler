@@ -17,7 +17,7 @@ import java.time.ZoneId;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
-import vuluu.com.keyloopservicescheduler.booking.web.dto.StartTimeResponse;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
 import vuluu.com.keyloopservicescheduler.domain.BayType;
 import vuluu.com.keyloopservicescheduler.domain.Customer;

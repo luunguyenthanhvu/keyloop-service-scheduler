@@ -2,6 +2,7 @@ package vuluu.com.keyloopservicescheduler.booking.web.dto;
 
 import java.time.LocalDate;
 import java.util.List;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 
 /**
  * Every bookable start of one dealership-local day (OQ-7, T4.2, D4-4). {@code durationMinutes} is the resolved

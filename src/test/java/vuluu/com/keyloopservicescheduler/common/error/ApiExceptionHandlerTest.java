@@ -3,6 +3,8 @@ package vuluu.com.keyloopservicescheduler.common.error;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -22,6 +24,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 
 /** The single error mapper (OQ-22, P-9): RFC 9457 ProblemDetail with a {@code code}, and no internal details leak. */
 class ApiExceptionHandlerTest {
@@ -62,7 +65,9 @@ class ApiExceptionHandlerTest {
     @Test
     @DisplayName("OQ-6/T4.4/D4-5: suggestions are rendered as given, keeping every other 409 property")
     void notBookableWithSuggestions() {
-      List<String> suggestions = List.of("first", "second");
+      List<StartTimeResponse> suggestions = List.of(new StartTimeResponse(
+          Instant.parse("2027-01-05T10:00:00Z"), Instant.parse("2027-01-05T11:00:00Z"),
+          OffsetDateTime.parse("2027-01-05T10:00Z"), OffsetDateTime.parse("2027-01-05T11:00Z")));
       ProblemDetail p = handler.handleBusiness(BusinessException.notBookable(
           List.of(ErrorCode.VEHICLE_ALREADY_BOOKED), 42L).withSuggestedStartTimes(suggestions)).getBody();
 

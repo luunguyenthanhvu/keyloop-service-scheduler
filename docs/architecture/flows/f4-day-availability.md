@@ -8,6 +8,7 @@ sequenceDiagram
     actor C as Client
     participant W as booking/web<br/>AvailabilityController
     participant S as booking/service<br/>AvailabilityService
+    participant L as SchedulingDataLoader
     participant F as SlotFinder
     participant R as BookingRules (Clock)
     participant DB as PostgreSQL
@@ -16,12 +17,13 @@ sequenceDiagram
     W->>W: F4.2 Validate parameters (@Positive, ISO date) — 400 INVALID_REQUEST
     W->>S: day(id, serviceTypeId, date, vehicleId)
     Note over S,DB: read-only transaction
-    S->>F: search(...)
-    F->>DB: F4.3 Load dealership, service type, vehicle (404 NOT_FOUND, BR-2 order), duration override, opening intervals
+    S->>L: search(...)
+    L->>DB: F4.3 Load dealership, service type, vehicle (404 NOT_FOUND, BR-2 order), duration override, opening intervals
     S->>F: day(search, date)
     F->>R: F4.4 Candidates: every 15-minute UTC instant of the local day, kept if on the local grid, in the booking window, inside one opening interval (same predicates as F1.5)
     Note over F: no candidate (closed, past, beyond the horizon) → [] without a query
-    F->>DB: F4.5 One query per resource type for the day: qualified technicians + busy times, bays of the type + busy times, the vehicle's busy times
+    F->>L: dayLoad(search, range)
+    L->>DB: F4.5 One query per resource type for the day: qualified technicians + busy times, bays of the type + busy times, the vehicle's busy times
     F->>F: F4.6 In memory: keep a candidate if some technician and some bay have no overlapping busy time and the vehicle has none (TimeSlot.overlaps = P-2 half-open rule)
     F-->>S: bookable TimeSlots
     S-->>W: DayAvailabilityResponse
@@ -32,4 +34,5 @@ Notes:
 - Results are not reservations (OQ-7): a listed start can be taken before it is booked; the booking then gets a 409 with suggestions (F5).
 - Candidates walk UTC instants, so a DST day has 92 or 100 quarter hours. Local times carry their offset (D4-7), which tells apart the two 01:30 of a fall-back day.
 - The overlap rule exists in JPQL (F1.6 pre-check, the F4.5 queries) and once in Java (`TimeSlot.overlaps`), because OQ-7 forbids one query per slot. T4.3 books every quarter hour of a day and checks that the listing and the booking agree.
-- Query cost: 3 queries per open day plus about 5 lookups once (OQ-23).
+- Every database read goes through `SchedulingDataLoader`; `SlotFinder` only computes (Phase 4 review).
+- Query cost, measured with Hibernate statistics (`AvailabilityApiIT.QueryCount`): 5 statements for a closed day (the F4.3 lookups), 8 for an open day with `vehicleId` (+3 for F4.5), 6 without `vehicleId` (OQ-23).

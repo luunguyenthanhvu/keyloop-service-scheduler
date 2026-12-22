@@ -4,7 +4,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
-import vuluu.com.keyloopservicescheduler.booking.web.dto.StartTimeResponse;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 import vuluu.com.keyloopservicescheduler.domain.Appointment;
 
 /**

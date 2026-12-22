@@ -29,6 +29,16 @@ class ArchitectureTest {
       .should().dependOnClassesThat().resideInAPackage("..booking..")
       .because("dependencies point from booking to domain, never back");
 
+  /**
+   * Shared code never depends on a feature (Phase 4 review): common/error types the 409 suggestions with the shared
+   * DTO in common/web/dto, not with booking's records.
+   */
+  @ArchTest
+  static final ArchRule commonDoesNotSeeFeatures = noClasses()
+      .that().resideInAPackage("..common..")
+      .should().dependOnClassesThat().resideInAPackage("..booking..")
+      .because("common/error and common/web/dto are shared by every feature, so dependencies point into common only");
+
   /** Error responses are built in one place from the ErrorCode catalogue (P-9, OQ-22). */
   @ArchTest
   static final ArchRule problemDetailOnlyInCommonError = noClasses()

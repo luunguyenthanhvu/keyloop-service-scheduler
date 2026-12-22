@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import java.sql.Timestamp;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -70,6 +71,38 @@ class CancelApiIT extends AbstractApiIT {
         .andExpect(jsonPath("$.code").value("APPOINTMENT_ALREADY_STARTED"))
         .andExpect(jsonPath("$.suggestedStartTimes").doesNotExist());
     assertThat(fx.statusOf(id)).as("nothing written").isEqualTo("CONFIRMED");
+  }
+
+  @Test
+  @DisplayName("T4.1/OQ-19/OQ-21: a booking made through the API, clock moved to one second before its start -> 200; "
+      + "to its start -> 422")
+  void startedByTheClock() throws Exception {
+    long early = idOf(book(fx.vehicle1, fx.oil, fx.london, TUE_0900));
+    long late = idOf(book(fx.vehicle3, fx.oil, fx.london, "2027-01-05T10:00:00Z"));
+
+    clock.set("2027-01-05T08:59:59Z");
+    cancel(early).andExpect(status().isOk());
+
+    clock.set("2027-01-05T10:00:00Z");
+    cancel(late)
+        .andExpect(status().isUnprocessableContent())
+        .andExpect(jsonPath("$.code").value("APPOINTMENT_ALREADY_STARTED"))
+        .andExpect(jsonPath("$.detail").value("Appointment " + late + " has already started (start 2027-01-05T10:00:00Z)"));
+    assertThat(fx.statusOf(late)).isEqualTo("CONFIRMED");
+  }
+
+  @Test
+  @DisplayName("D4-2/OQ-1: cancelledAt in the 200 body equals the stored value read back by GET (microseconds), "
+      + "even when now has nanoseconds")
+  void cancelledAtMatchesGet() throws Exception {
+    long id = idOf(book(fx.vehicle1, fx.oil, fx.london, TUE_0900));
+    clock.set("2027-01-04T06:30:00.123456789Z");
+
+    String cancelled = cancel(id).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    String fetched = getAppointment(id).andReturn().getResponse().getContentAsString();
+
+    assertThat((String) JsonPath.read(cancelled, "$.cancelledAt")).isEqualTo("2027-01-04T06:30:00.123456Z")
+        .isEqualTo(JsonPath.read(fetched, "$.cancelledAt"));
   }
 
   @Test

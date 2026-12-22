@@ -57,5 +57,5 @@ Notes:
 - `autonumber` gives Mermaid's own arrow numbers; the `F1.x` labels are the step ids used in tests and reviews.
 - Retry steps are sub-steps of F1.8: F1.8a classify, F1.8b vehicle, F1.8c technician, F1.8d bay, F1.8e give up, F1.8f deadlock. `BookingAttemptListener` (test seam, P-3) is called before each attempt opens its transaction and after each clash; it is not drawn.
 - Every NOT_BOOKABLE leaves `BookingService.book` through one catch that adds `suggestedStartTimes` (flow F5, D4-5), computed in a fresh read-only transaction after the write transactions have ended.
-- Duration (F1.4) and opening intervals (F1.5) are read through `SlotFinder.durationMinutes` / `openingIntervals`, shared with the day listing F4 (D4-3).
+- Duration (F1.4) and opening intervals (F1.5) are read through `SchedulingDataLoader.durationMinutes` / `openingIntervals`, shared with the day listing F4 (D4-3, Phase 4 review).
 - The 409 arrow is drawn from the service for readability; the error body is rendered by `common/error/ApiExceptionHandler` (RFC 9457 + `code`).
