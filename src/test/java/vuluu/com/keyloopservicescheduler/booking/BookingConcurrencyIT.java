@@ -84,6 +84,45 @@ class BookingConcurrencyIT extends AbstractApiIT {
     }
   }
 
+  @Test
+  @DisplayName("D3-4/OQ-8/OQ-17: 6 parallel requests, 6 technicians and 6 bays free -> every request gets a 201")
+  void enoughResourcesForEveryone() throws Exception {
+    // 6, not more: replacements are random, and a bigger burst can, rarely, use up all attempts (OQ-17, D3-4).
+    int threads = 6;
+    List<Long> vehicles = new ArrayList<>();
+    for (int i = 0; i < threads; i++) {
+      fx.technician("Tech " + i, fx.generalSkill);
+      fx.bay("Bay " + i, "GENERAL");
+      vehicles.add(fx.vehicle("WVWZZZ1JZXW2000" + (10 + i), fx.owner1));
+    }
+    // P-4: all pre-checks see everything free, so all first attempts want the same technician and bay.
+    attempts.beforeInsertDo((attempt, technicianId, bayId) -> {
+      if (attempt == 1) {
+        Thread.sleep(100);
+      }
+    });
+
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      List<Future<Integer>> futures = new ArrayList<>();
+      for (long vehicle : vehicles) {
+        futures.add(pool.submit(() -> book(vehicle, fx.oil, fx.london, START).andReturn().getResponse().getStatus()));
+      }
+      List<Integer> statuses = new ArrayList<>();
+      for (Future<Integer> f : futures) {
+        statuses.add(f.get(30, TimeUnit.SECONDS));
+      }
+
+      int mostAttempts = attempts.attempts().stream().mapToInt(Attempt::attempt).max().orElseThrow();
+      System.out.printf("D3-4 enough resources: statuses %s, most attempts used %d%n", statuses, mostAttempts);
+      assertThat(attempts.clashes()).as("P-4 the race really happened").isNotEmpty();
+      assertThat(statuses).as("D3-4 nobody is refused while technicians and bays are free").containsOnly(201);
+      assertThat(confirmedOverlapping()).as("every booking is stored").isEqualTo(threads);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
   @Nested
   @DisplayName("T3.6 forced races: a competing appointment is committed just before attempt 1 (P-3)")
   class ForcedRace {

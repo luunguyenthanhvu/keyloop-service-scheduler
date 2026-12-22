@@ -318,9 +318,9 @@ class BookingServiceTest {
     }
 
     @Test
-    @DisplayName("OQ-6/D3-1: technician clash -> fresh re-query, lowest new technician, same bay; own tx per attempt")
+    @DisplayName("OQ-6/D3-1: technician clash -> fresh re-query, new technician, same bay; own tx per attempt")
     void technicianClashReplacesOnlyTheTechnician() {
-      when(availability.freeTechnicianIds(eq(1L), eq(100L), any())).thenReturn(List.of(12L, 11L));
+      when(availability.freeTechnicianIds(eq(1L), eq(100L), any())).thenReturn(List.of(11L));
       ArgumentCaptor<Appointment> saved = clashThenSave(ResourceClash.TECHNICIAN);
 
       service.book(request(20, 10, 1));
@@ -362,7 +362,7 @@ class BookingServiceTest {
     }
 
     @Test
-    @DisplayName("OQ-17: 3 attempts in total, then SLOT_TAKEN_CONCURRENTLY; no re-query after the last one")
+    @DisplayName("OQ-17/D3-4: MAX_ATTEMPTS in total, then SLOT_TAKEN_CONCURRENTLY; no re-query after the last one")
     void attemptsExhausted() {
       when(availability.freeTechnicianIds(anyLong(), anyLong(), any())).thenReturn(List.of(11L), List.of(12L));
       when(appointments.saveAndFlush(any())).thenThrow(clash(ResourceClash.TECHNICIAN));
@@ -370,7 +370,7 @@ class BookingServiceTest {
       assertNotBookable(List.of(ErrorCode.SLOT_TAKEN_CONCURRENTLY), null);
       verify(appointments, times(BookingService.MAX_ATTEMPTS)).saveAndFlush(any());
       verify(availability, times(BookingService.MAX_ATTEMPTS - 1)).freeTechnicianIds(anyLong(), anyLong(), any());
-      verify(listener).onClash(3, ResourceClash.TECHNICIAN);
+      verify(listener).onClash(BookingService.MAX_ATTEMPTS, ResourceClash.TECHNICIAN);
     }
 
     @Test
@@ -400,12 +400,28 @@ class BookingServiceTest {
     }
 
     @Test
-    @DisplayName("D3-2/OQ-17: deadlock on every attempt -> SLOT_TAKEN_CONCURRENTLY after 3 attempts")
+    @DisplayName("D3-2/OQ-17: deadlock on every attempt -> SLOT_TAKEN_CONCURRENTLY after MAX_ATTEMPTS")
     void deadlockExhaustsAttempts() {
       when(appointments.saveAndFlush(any())).thenThrow(clash(ResourceClash.DEADLOCK));
 
       assertNotBookable(List.of(ErrorCode.SLOT_TAKEN_CONCURRENTLY), null);
       verify(appointments, times(BookingService.MAX_ATTEMPTS)).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("OQ-17: 40P01 while reading back a committed booking -> rethrown, the insert is not repeated")
+    void readBackFailureDoesNotRepeatInsert() {
+      when(appointments.saveAndFlush(any())).thenAnswer(i -> {
+        Appointment a = i.getArgument(0);
+        a.setId(123L);
+        return a;
+      });
+      DataAccessException deadlock = clash(ResourceClash.DEADLOCK);
+      when(appointments.findDetailedById(123L)).thenThrow(deadlock);
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1))).isSameAs(deadlock);
+      verify(appointments, times(1)).saveAndFlush(any());
+      verify(listener, never()).onClash(anyInt(), any());
     }
 
     @Test

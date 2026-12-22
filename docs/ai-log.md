@@ -397,3 +397,30 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
 
 **Decisions made:** none.
+
+---
+
+## 2026-12-22: Phase 3 review fixes: read-back outside the retry, wrong refusals under load, F1 diagram (PR #15)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.6. Work done in a separate copy and handed over as files; the tech lead then asked the AI to commit and push this change to `feat/p3-concurrency` (exception to P-10: GitHub is blocked on the tech lead's work computer).
+
+**Delegated:** run and review the project; assess the Codex review comment on PR #15; then fix three findings.
+
+**AI produced:**
+- Read-back (reported by the Codex bot): `get(id)` ran inside the retry's `try`, so a 40P01 while reading a committed booking repeated the insert and could answer 409 for a successful booking. The loop moved to `insertWithRetry`; the read-back runs after it.
+- D3-4 (found by running the app): with 10 technicians and 10 bays free, only 2-3 of 10 simultaneous requests were booked. Replacement is now a random free id (`CandidateOrdering.replacement`), at most 10 attempts instead of 3. Amends OQ-8 and OQ-17.
+- F1 diagram: a `;` in step F1.4 ended the Mermaid statement, so the diagram did not parse. Replaced by a comma; retry steps updated.
+- Tests: `readBackFailureDoesNotRepeatInsert`, `enoughResourcesForEveryone`, `ByIdCandidateOrderingTest`.
+
+**AI's own verification:**
+- Both regression tests failed on the old behaviour (`SLOT_TAKEN_CONCURRENTLY` for a committed booking; `[201, 409, 409, 409, 409, 201]` with 6 technicians and 6 bays free) and pass with the fixes.
+- `enoughResourcesForEveryone` repeated 1000 times: 0 failures, at most 8 attempts used.
+- Full `./mvnw verify`: surefire `Tests run: 168, Failures: 0`, failsafe `Tests run: 65, Failures: 0`, BUILD SUCCESS.
+- All Mermaid diagrams in `docs/architecture` parse with the `mermaid` npm package.
+
+**Issues / surprises:** the first version of the race test used 10 requests and failed 1 of 300 repeats, because one request used all 10 attempts. The test was reduced to 6 requests; the remaining limit is documented in OQ-17.
+
+**Not verified:** rendering on GitHub; `docker compose run --rm test` (run with a local JDK 21 instead). If the read-back itself fails, the client still gets 500 although the booking is stored; sending the request again returns 409 with its id (OQ-20).
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** tech lead approved D3-4 (random replacement, at most 10 attempts).

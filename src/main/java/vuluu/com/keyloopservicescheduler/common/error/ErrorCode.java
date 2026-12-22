@@ -36,7 +36,7 @@ public enum ErrorCode {
   NO_BAY_AVAILABLE(Category.CONFLICT_REASON, "No bay of the required type is free for the whole interval"),
   /** OQ-20; comes with {@code conflictingAppointmentId}. */
   VEHICLE_ALREADY_BOOKED(Category.CONFLICT_REASON, "The vehicle already has an overlapping confirmed appointment"),
-  /** OQ-6, OQ-17: lost the race at insert time and no replacement was left within 3 attempts (T3.3). */
+  /** OQ-6, OQ-17: lost the race at insert time and no replacement was left or all attempts were used (T3.3, D3-4). */
   SLOT_TAKEN_CONCURRENTLY(Category.CONFLICT_REASON,
       "The slot was taken by a concurrent booking and no other qualified technician or bay was free"),
 

@@ -54,8 +54,8 @@ import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
 @Service
 public class BookingService {
 
-  /** Insert attempts in total, the first included (OQ-17). */
-  static final int MAX_ATTEMPTS = 3;
+  /** Insert attempts in total, the first included (OQ-17; raised from 3 to 10 by D3-4). */
+  static final int MAX_ATTEMPTS = 10;
 
   private final DealershipRepository dealerships;
   private final ServiceTypeRepository serviceTypes;
@@ -120,14 +120,19 @@ public class BookingService {
     long technicianId = ordering.technicians(pre.freeTechnicianIds()).getFirst();
     long bayId = ordering.bays(pre.freeBayIds()).getFirst();
 
+    // Read back outside the retry: the booking is committed by now, so a failure here must never repeat the insert.
+    return get(insertWithRetry(prepared, technicianId, bayId));
+  }
+
+  /** F1.8: up to {@value #MAX_ATTEMPTS} insert attempts; returns the id of the committed appointment. */
+  private long insertWithRetry(Prepared prepared, long technicianId, long bayId) {
     for (int attempt = 1; ; attempt++) {
       attemptListener.beforeInsert(attempt, technicianId, bayId);
       ResourceClash clash;
       try {
         long tech = technicianId;
         long bay = bayId;
-        long id = writeTx.execute(status -> insert(prepared, tech, bay));
-        return get(id);
+        return writeTx.execute(status -> insert(prepared, tech, bay));
       } catch (DataAccessException e) {
         // F1.8a: only 23P01 on one of our constraints (OQ-8) or 40P01 (D3-2) is handled; anything else is a 500.
         clash = ExclusionViolationClassifier.classify(e).orElseThrow(() -> e);
@@ -137,11 +142,11 @@ public class BookingService {
         // F1.8b: the vehicle is already booked; another resource would not help (OQ-20).
         case VEHICLE -> throw vehicleAlreadyBooked(prepared);
         // F1.8c: replace only the technician, keep the bay (OQ-6, D3-1).
-        case TECHNICIAN -> technicianId = replacement(attempt, () -> ordering.technicians(
-            availability.freeTechnicianIds(prepared.dealershipId(), prepared.requiredSkillId(), prepared.slot())));
+        case TECHNICIAN -> technicianId = replacement(attempt, () ->
+            availability.freeTechnicianIds(prepared.dealershipId(), prepared.requiredSkillId(), prepared.slot()));
         // F1.8d: replace only the bay, keep the technician (OQ-6, D3-1).
-        case BAY -> bayId = replacement(attempt, () -> ordering.bays(
-            availability.freeBayIds(prepared.dealershipId(), prepared.requiredBayType(), prepared.slot())));
+        case BAY -> bayId = replacement(attempt, () ->
+            availability.freeBayIds(prepared.dealershipId(), prepared.requiredBayType(), prepared.slot()));
         // F1.8f: deadlock, resource unknown: retry with the same ids (D3-2). Safety net only: the D3-3 row locks make
         // conflicting inserts queue, so a deadlock is not expected here.
         case DEADLOCK -> {
@@ -212,18 +217,19 @@ public class BookingService {
   }
 
   /**
-   * F1.8c/F1.8d: the first free candidate from a fresh read-only re-query (D3-1: the pre-check list is stale during a
-   * race). F1.8e: no attempt left, or nothing free -> 409 SLOT_TAKEN_CONCURRENTLY (OQ-6, OQ-17).
+   * F1.8c/F1.8d: a candidate from a fresh read-only re-query (D3-1: the pre-check list is stale during a race),
+   * picked by {@link CandidateOrdering#replacement} (D3-4). F1.8e: no attempt left, or nothing free -> 409
+   * SLOT_TAKEN_CONCURRENTLY (OQ-6, OQ-17).
    */
-  private long replacement(int attempt, Supplier<List<Long>> freeIdsInOrder) {
+  private long replacement(int attempt, Supplier<List<Long>> freeIds) {
     if (attempt >= MAX_ATTEMPTS) {
       throw slotTakenConcurrently();
     }
-    List<Long> free = readTx.execute(status -> freeIdsInOrder.get());
+    List<Long> free = readTx.execute(status -> freeIds.get());
     if (free.isEmpty()) {
       throw slotTakenConcurrently();
     }
-    return free.getFirst();
+    return ordering.replacement(free);
   }
 
   private static BusinessException slotTakenConcurrently() {

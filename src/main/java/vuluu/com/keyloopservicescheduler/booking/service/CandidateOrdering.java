@@ -11,4 +11,10 @@ public interface CandidateOrdering {
   List<Long> technicians(List<Long> freeTechnicianIds);
 
   List<Long> bays(List<Long> freeBayIds);
+
+  /**
+   * The technician or bay to try after losing one to a concurrent booking (D3-4). {@code freeIds} is never empty.
+   * Requests that lost together see the same free ids, so they should not all be sent to the same one.
+   */
+  long replacement(List<Long> freeIds);
 }
