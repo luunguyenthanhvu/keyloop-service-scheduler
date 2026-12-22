@@ -10,7 +10,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [docs/plan.md](docs/plan.md): phased implementation plan and tasks (APPROVED 2026-12-21; one GitHub issue per phase, #2 to #10)
 - [docs/assumptions.md](docs/assumptions.md): assumptions with reasons (G1-G3 and OQ summaries), source for the README
 - [docs/ai-log.md](docs/ai-log.md): log of AI work sessions
-- [docs/architecture/](docs/architecture/): data model (ERD + key constraints), C4 context, container and component diagrams, flow diagrams in `flows/` (F1 done). **Read before writing code.**
+- [docs/architecture/](docs/architecture/): data model (ERD + key constraints), C4 context, container and component diagrams, flow diagrams in `flows/` (F1 with F2 inside it, F3, F4, F5 done). **Read before writing code.**
 
 ## Roles
 - **User = tech lead.** Decides scope, design, schema and trade-offs. Approves every decision.
@@ -29,7 +29,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 ## Architecture docs rules
 - **(a) Read first.** Before writing code, read `docs/architecture/` (data model, C4 diagrams, existing flow diagrams).
 - **(b) Same PR.** A PR that changes structure (tables, keys, constraints, containers, packages) or a flow must update the affected diagram in the same PR.
-- **(c) Flows F1..F5.** Each flow gets a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow. Each flow has exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step, naming the `Fx.y` step in each assertion.
+- **(c) Flows F1..F5.** Each flow gets a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow. Each flow has exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step, naming the `Fx.y` step in each assertion. **Exception (amended 2026-12-22):** F2 "Lost race and retry" is drawn inside F1 as F1.8a-F1.8f, and `BookingConcurrencyIT` is its flow test (no `F2FlowIT`).
 
 ## Current repo state (facts, not decisions)
 - Java 21, Maven wrapper (executable), **Spring Boot 4.2.1** parent, Lombok, `spring-boot-docker-compose`; devtools removed (P-1).
@@ -39,6 +39,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - Test dependency ArchUnit 1.5.1 (P-11). `common/observability` is still only a `package-info.java` (Phase 5).
 - Phase 2 API: `POST /api/v1/appointments`, `GET /api/v1/appointments/{id}`. `spring.jackson.deserialization.fail-on-unknown-properties=true`.
 - Phase 3 concurrency: `BookingService.insertWithRetry` makes up to 10 insert attempts; after a clash the replacement is a random free id (`CandidateOrdering.replacement`, D3-4). The read-back runs outside the retry. `ExclusionViolationClassifier` maps 23P01 + constraint name / 40P01 from `PSQLException` to `ResourceClash` (PostgreSQL driver is compile scope for this). Row locks `lockById` (PESSIMISTIC_WRITE) on Vehicle/Technician/ServiceBay repositories. Test seam `BookingAttemptListener` (`NoOpBookingAttemptListener` in production; tests use `RecordingAttemptListener` via `AttemptListenerTestConfig`, imported by `AbstractApiIT`). Race tests in `BookingConcurrencyIT`.
+- Phase 4 API: `POST /api/v1/appointments/{id}/cancel` (`CancellationService`: row lock `AppointmentRepository.lockById`, 404 -> 409 `APPOINTMENT_ALREADY_CANCELLED` -> 422 `APPOINTMENT_ALREADY_STARTED`, 200 `AppointmentResponse` with `cancelledAt`); `GET /api/v1/dealerships/{id}/availability?serviceTypeId=&date=[&vehicleId=]` (`AvailabilityController` in `booking/web`, `AvailabilityService`). One slot engine `SlotFinder` (candidates from `SlotGrid` + `BookingRules.isWithinWindow` + `BookingRules.fitsOneInterval`, one busy-time query per resource type per day, overlap in memory with `TimeSlot.overlaps`) feeds the listing and `suggestedStartTimes` (<= 3) on every 409 NOT_BOOKABLE (`BookingService.book` wraps them in one place, fresh read-only transaction). New response shapes use local times with offset (`OffsetDateTime`, D4-7); `AppointmentResponse` keeps `LocalDateTime` + `timeZone`. Test seam `BookingAttemptListener.afterCancelLock` (delay in `RecordingAttemptListener.cancelDelay`).
 - Tests: unit tests `*Test` run by surefire; `*IT` (API tests, `FxFlowIT`) run by failsafe (declared in `pom.xml`, configured by the Boot parent). Both run in `./mvnw verify`.
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
@@ -83,6 +84,14 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [P-9] One error-code enum incl. 409 reasons from OQ-6/OQ-20 (2026-12-21)
 - [P-10] Stay inside the repo; AI never commits or pushes (2026-12-21)
 - [P-11] ArchUnit `ArchitectureTest` (test scope) guards the package rules (2026-12-21, Phase 2)
+- [F2] Drawn inside F1 as F1.8a-F1.8f; `BookingConcurrencyIT` is its flow test (2026-12-22, Phase 4 step 0, option a)
+- [D4-1] Cancel: `PESSIMISTIC_WRITE` row lock in one READ COMMITTED tx; checks 404 -> already cancelled 409 -> started 422; cancelled-and-started -> 409 (2026-12-22)
+- [D4-2] Cancel returns 200 `AppointmentResponse` (status CANCELLED, `cancelledAt`) (2026-12-22)
+- [D4-3] One slot engine `SlotFinder` in `booking/service` for the listing and suggestions; reuses `BookingRules`; controller in `booking/web` (2026-12-22)
+- [D4-4] Listing: unknown refs 404; bad params 400; past/beyond horizon/closed -> 200 []; response `date`, `timeZone`, `durationMinutes`, `startTimes` (2026-12-22)
+- [D4-5] Every NOT_BOOKABLE 409 carries `suggestedStartTimes` (with the request's vehicle; `[]` if none); 400/404/422 none; race path computed after the loop in a fresh read-only tx (2026-12-22)
+- [D4-6] Suggestions walk day by day, stop at 3 or the horizon; worst case 3 x 91 queries; stop early when no qualified technician or bay exists (2026-12-22)
+- [D4-7] New response shapes (listing, suggestions) carry `localStartTime`/`localEndTime` as `OffsetDateTime`; `AppointmentResponse` unchanged (2026-12-22)
 
 ## Package structure (P-8 revised, P-11)
 Base package `vuluu.com.keyloopservicescheduler` (unchanged).

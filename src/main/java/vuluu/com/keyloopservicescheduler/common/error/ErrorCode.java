@@ -9,7 +9,7 @@ import org.springframework.http.HttpStatus;
  * callers pass the code and the template arguments ({@code new BusinessException(code, args...)}); checked by
  * {@code ErrorCodeTest}.
  *
- * <p>Codes used only by later phases (cancel codes) are added in the phase that first returns them.
+ * <p>Codes are added in the phase that first returns them (cancel codes: Phase 4, OQ-19).
  */
 public enum ErrorCode {
 
@@ -27,6 +27,8 @@ public enum ErrorCode {
   // ---- CONFLICT (409): well-formed and allowed, but no resources ----------------------------------------------
   /** The top-level 409 code; every applicable reason goes in {@code reasons[]} (OQ-6). Arg: the reasons. */
   NOT_BOOKABLE(Category.CONFLICT, "The requested slot cannot be booked: %s"),
+  /** OQ-19, T4.1: cancelling an appointment that is already CANCELLED. Arg: the appointment id. */
+  APPOINTMENT_ALREADY_CANCELLED(Category.CONFLICT, "Appointment %d is already cancelled"),
 
   // ---- CONFLICT_REASON: only inside NOT_BOOKABLE.reasons[], never a top-level code ----------------------------
   /** REQ-2.3, REQ-2.4. */
@@ -48,6 +50,8 @@ public enum ErrorCode {
   /** BR-6 (OQ-3). Args: local start, local end, zone. */
   OUTSIDE_OPENING_HOURS(Category.BUSINESS_RULE,
       "The appointment (%s to %s %s) must fit inside one opening interval of the dealership"),
+  /** OQ-19, T4.1: cancel when {@code now >= startAt} (injected Clock). Args: the appointment id, its UTC start. */
+  APPOINTMENT_ALREADY_STARTED(Category.BUSINESS_RULE, "Appointment %d has already started (start %s)"),
 
   // ---- INTERNAL (500) -----------------------------------------------------------------------------------------
   /** Anything unexpected; the cause is logged, never returned. */

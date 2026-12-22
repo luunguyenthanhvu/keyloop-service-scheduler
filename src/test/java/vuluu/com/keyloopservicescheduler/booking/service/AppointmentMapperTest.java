@@ -12,9 +12,13 @@ import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.veh
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
+import vuluu.com.keyloopservicescheduler.booking.web.dto.StartTimeResponse;
+import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
 import vuluu.com.keyloopservicescheduler.domain.BayType;
 import vuluu.com.keyloopservicescheduler.domain.Customer;
 import vuluu.com.keyloopservicescheduler.domain.Dealership;
@@ -47,6 +51,37 @@ class AppointmentMapperTest {
     assertThat(r.technician()).isEqualTo(new AppointmentResponse.Ref(4, "Tech 4"));
     assertThat(r.serviceBay()).isEqualTo(new AppointmentResponse.Ref(6, "Bay 6"));
     assertThat(r.createdAt()).isEqualTo(Instant.parse("2027-01-04T00:00:00Z"));
+    assertThat(r.cancelledAt()).as("D4-2 null while CONFIRMED").isNull();
+  }
+
+  @Test
+  @DisplayName("OQ-19/D4-2: a cancelled appointment maps status CANCELLED and cancelledAt")
+  void mapsCancellation() {
+    Dealership ldn = dealership(1, "London", "Europe/London");
+    var a = appointment(1, ldn, serviceType(1, "OIL", 60, skill(1, "GEN"), BayType.GENERAL),
+        vehicle(1, customer(1, "Owner")), technician(1, ldn), bay(1, ldn, BayType.GENERAL),
+        "2027-01-05T09:00:00Z", "2027-01-05T10:00:00Z");
+    a.setStatus(AppointmentStatus.CANCELLED);
+    a.setCancelledAt(Instant.parse("2027-01-04T00:00:00Z"));
+
+    AppointmentResponse r = new AppointmentMapper().toResponse(a);
+
+    assertThat(r.status()).isEqualTo("CANCELLED");
+    assertThat(r.cancelledAt()).isEqualTo(Instant.parse("2027-01-04T00:00:00Z"));
+  }
+
+  @Test
+  @DisplayName("OQ-1/D4-7: a start time carries UTC instants and local times with the offset at that instant")
+  void mapsStartTimeWithOffset() {
+    TimeSlot summer = new TimeSlot(Instant.parse("2027-06-01T08:00:00Z"), Instant.parse("2027-06-01T09:00:00Z"),
+        ZoneId.of("Europe/London"));
+
+    StartTimeResponse r = new AppointmentMapper().toStartTime(summer);
+
+    assertThat(r.startTime()).isEqualTo(Instant.parse("2027-06-01T08:00:00Z"));
+    assertThat(r.endTime()).isEqualTo(Instant.parse("2027-06-01T09:00:00Z"));
+    assertThat(r.localStartTime()).isEqualTo(OffsetDateTime.parse("2027-06-01T09:00+01:00"));
+    assertThat(r.localEndTime()).isEqualTo(OffsetDateTime.parse("2027-06-01T10:00+01:00"));
   }
 
   @Test

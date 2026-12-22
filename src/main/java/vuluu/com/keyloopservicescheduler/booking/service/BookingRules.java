@@ -54,13 +54,35 @@ public class BookingRules {
    * {@link BookingWindow#MAX_DAYS_AHEAD} days after now (assumption G2: now + 90 days itself is allowed) -> else 422.
    */
   void checkBookingWindow(TimeSlot slot) {
-    Instant now = clock.instant();
-    if (!slot.startAt().isAfter(now)) {
+    if (!isInFuture(slot.startAt())) {
       throw new BusinessException(ErrorCode.START_TIME_IN_PAST);
     }
-    if (slot.startAt().isAfter(now.plus(Duration.ofDays(BookingWindow.MAX_DAYS_AHEAD)))) {
+    if (!isWithinHorizon(slot.startAt())) {
       throw new BusinessException(ErrorCode.START_TIME_BEYOND_HORIZON, BookingWindow.MAX_DAYS_AHEAD);
     }
+  }
+
+  /**
+   * BR-5 as a predicate, for the slot engine (D4-3): the same two checks {@link #checkBookingWindow} throws on, so the
+   * listing and the booking can never disagree about the window.
+   */
+  public boolean isWithinWindow(Instant start) {
+    return isInFuture(start) && isWithinHorizon(start);
+  }
+
+  /** G1: a start equal to now is in the past. */
+  private boolean isInFuture(Instant start) {
+    return start.isAfter(clock.instant());
+  }
+
+  /** G2: now + 90 days itself is allowed. */
+  private boolean isWithinHorizon(Instant start) {
+    return !start.isAfter(clock.instant().plus(Duration.ofDays(BookingWindow.MAX_DAYS_AHEAD)));
+  }
+
+  /** The last instant a booking may start (now + {@link BookingWindow#MAX_DAYS_AHEAD} days, G2). */
+  public Instant horizon() {
+    return clock.instant().plus(Duration.ofDays(BookingWindow.MAX_DAYS_AHEAD));
   }
 
   /**
@@ -68,15 +90,19 @@ public class BookingRules {
    * time, so a lunch break splits the day and DST is handled by the zone rules -> else 422.
    */
   void checkOpeningHours(TimeSlot slot, List<OpeningInterval> openingHours) {
+    if (!fitsOneInterval(slot, openingHours)) {
+      throw new BusinessException(ErrorCode.OUTSIDE_OPENING_HOURS, slot.localStart(), slot.localEnd(), slot.zone());
+    }
+  }
+
+  /** BR-6 as a predicate, shared by {@link #checkOpeningHours} and the slot engine (D4-3). */
+  public static boolean fitsOneInterval(TimeSlot slot, List<OpeningInterval> openingHours) {
     LocalDateTime start = slot.localStart();
     LocalDateTime end = slot.localEnd();
-    boolean fits = start.toLocalDate().equals(end.toLocalDate()) && openingHours.stream().anyMatch(i ->
+    return start.toLocalDate().equals(end.toLocalDate()) && openingHours.stream().anyMatch(i ->
         i.day() == start.getDayOfWeek()
             && !start.toLocalTime().isBefore(i.opens())
             && !end.toLocalTime().isAfter(i.closes()));
-    if (!fits) {
-      throw new BusinessException(ErrorCode.OUTSIDE_OPENING_HOURS, start, end, slot.zone());
-    }
   }
 
   public Instant now() {

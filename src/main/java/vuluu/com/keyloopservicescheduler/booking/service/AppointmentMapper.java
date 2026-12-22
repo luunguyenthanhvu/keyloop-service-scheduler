@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
+import vuluu.com.keyloopservicescheduler.booking.web.dto.StartTimeResponse;
 import vuluu.com.keyloopservicescheduler.domain.Appointment;
 
 /**
@@ -31,6 +32,12 @@ public class AppointmentMapper {
         new AppointmentResponse.Ref(a.getCustomer().getId(), a.getCustomer().getFullName()),
         new AppointmentResponse.Ref(a.getTechnician().getId(), a.getTechnician().getName()),
         new AppointmentResponse.Ref(a.getServiceBay().getId(), a.getServiceBay().getName()),
-        a.getCreatedAt());
+        a.getCreatedAt(),
+        a.getCancelledAt());
+  }
+
+  /** A bookable start for the listing and the 409 suggestions (OQ-7, OQ-6), local times with offset (D4-7). */
+  public StartTimeResponse toStartTime(TimeSlot slot) {
+    return new StartTimeResponse(slot.startAt(), slot.endAt(), slot.offsetStart(), slot.offsetEnd());
   }
 }

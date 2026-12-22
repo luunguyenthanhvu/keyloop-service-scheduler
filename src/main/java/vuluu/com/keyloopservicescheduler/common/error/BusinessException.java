@@ -11,6 +11,8 @@ public class BusinessException extends RuntimeException {
   private final ErrorCode code;
   private final List<ErrorCode> reasons;
   private final Long conflictingAppointmentId;
+  /** Null: no {@code suggestedStartTimes} property. Empty: the property is {@code []} (OQ-6, D4-5). */
+  private final List<?> suggestedStartTimes;
 
   /** A refusal with the code's message; {@code args} fill its template. */
   public BusinessException(ErrorCode code, Object... args) {
@@ -26,6 +28,15 @@ public class BusinessException extends RuntimeException {
     this.code = code;
     this.reasons = List.copyOf(reasons);
     this.conflictingAppointmentId = conflictingAppointmentId;
+    this.suggestedStartTimes = null;
+  }
+
+  private BusinessException(BusinessException original, List<?> suggestedStartTimes) {
+    super(original.getMessage());
+    this.code = original.code;
+    this.reasons = original.reasons;
+    this.conflictingAppointmentId = original.conflictingAppointmentId;
+    this.suggestedStartTimes = List.copyOf(suggestedStartTimes);
   }
 
   public static BusinessException notFound(Resource resource, long id) {
@@ -42,6 +53,17 @@ public class BusinessException extends RuntimeException {
     return new BusinessException(ErrorCode.NOT_BOOKABLE, reasons, conflictingAppointmentId, reasons);
   }
 
+  /**
+   * The same refusal with {@code suggestedStartTimes} (OQ-6, T4.4, D4-5); only for NOT_BOOKABLE. Typed {@code List<?>}
+   * so this package does not depend on a feature's DTO records; the handler renders the elements as they are.
+   */
+  public BusinessException withSuggestedStartTimes(List<?> suggestions) {
+    if (code != ErrorCode.NOT_BOOKABLE) {
+      throw new IllegalArgumentException("suggestedStartTimes belong only to NOT_BOOKABLE, not " + code);
+    }
+    return new BusinessException(this, suggestions);
+  }
+
   public ErrorCode code() {
     return code;
   }
@@ -52,5 +74,10 @@ public class BusinessException extends RuntimeException {
 
   public Long conflictingAppointmentId() {
     return conflictingAppointmentId;
+  }
+
+  /** Null when the response has no {@code suggestedStartTimes} property. */
+  public List<?> suggestedStartTimes() {
+    return suggestedStartTimes;
   }
 }

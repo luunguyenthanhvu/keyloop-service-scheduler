@@ -15,4 +15,9 @@ public class NoOpBookingAttemptListener implements BookingAttemptListener {
   public void onClash(int attempt, ResourceClash clash) {
     // no-op
   }
+
+  @Override
+  public void afterCancelLock(long appointmentId) {
+    // no-op
+  }
 }

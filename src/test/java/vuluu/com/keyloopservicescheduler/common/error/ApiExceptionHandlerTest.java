@@ -1,6 +1,7 @@
 package vuluu.com.keyloopservicescheduler.common.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -56,6 +57,38 @@ class ApiExceptionHandlerTest {
       assertThat(p.getProperties())
           .containsEntry("reasons", List.of("NO_QUALIFIED_TECHNICIAN_AVAILABLE"))
           .doesNotContainKey("conflictingAppointmentId");
+    }
+
+    @Test
+    @DisplayName("OQ-6/T4.4/D4-5: suggestions are rendered as given, keeping every other 409 property")
+    void notBookableWithSuggestions() {
+      List<String> suggestions = List.of("first", "second");
+      ProblemDetail p = handler.handleBusiness(BusinessException.notBookable(
+          List.of(ErrorCode.VEHICLE_ALREADY_BOOKED), 42L).withSuggestedStartTimes(suggestions)).getBody();
+
+      assertThat(p.getProperties())
+          .containsEntry("code", "NOT_BOOKABLE")
+          .containsEntry("reasons", List.of("VEHICLE_ALREADY_BOOKED"))
+          .containsEntry("conflictingAppointmentId", 42L)
+          .containsEntry("suggestedStartTimes", suggestions);
+    }
+
+    @Test
+    @DisplayName("D4-5: nothing found -> suggestedStartTimes is [], never absent")
+    void notBookableWithNoSuggestions() {
+      ProblemDetail p = handler.handleBusiness(BusinessException.notBookable(
+          List.of(ErrorCode.NO_BAY_AVAILABLE), null).withSuggestedStartTimes(List.of())).getBody();
+
+      assertThat(p.getProperties()).containsEntry("suggestedStartTimes", List.of());
+    }
+
+    @Test
+    @DisplayName("D4-5: only NOT_BOOKABLE may carry suggestions; a 422 or 404 has no suggestedStartTimes property")
+    void suggestionsOnlyOnNotBookable() {
+      assertThatThrownBy(() -> new BusinessException(ErrorCode.START_TIME_IN_PAST).withSuggestedStartTimes(List.of()))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThat(handler.handleBusiness(new BusinessException(ErrorCode.START_TIME_IN_PAST)).getBody().getProperties())
+          .doesNotContainKey("suggestedStartTimes");
     }
 
     @Test

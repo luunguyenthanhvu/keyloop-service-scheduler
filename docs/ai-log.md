@@ -424,3 +424,37 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **What I changed/rejected:** _to be filled by the tech lead_
 
 **Decisions made:** tech lead approved D3-4 (random replacement, at most 10 attempts).
+
+## 2026-12-22: Phase 4 cancel, day availability, suggested start times (issue #7)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Branch `feat/p4-cancel-availability` from `origin/main` at `2a0f18b` (PR #15 merged). Handed over as files; the tech lead then asked the AI to commit and push the branch for review (exception to P-10, as in Phase 3: GitHub is blocked on the tech lead's work computer). No PR opened by the AI.
+
+**Delegated:** the Phase 4 brief (T4.1-T4.4): step 0 (read docs and Phase 3 code, propose the F2 option, checklist with answers to D4-1..D4-6), then, after the tech lead's "go", the full implementation with tests, flows F3-F5, mutation checks and a cURL demo.
+
+**AI produced:**
+- Step 0: F2 option (a) recommended; checklist agreeing with D4-1..D4-6, with additions: a cancel test hook (otherwise mutation check 2 cannot fail), the overlap rule's unavoidable Java copy guarded by a two-way T4.3, a short-circuit for D4-6, and a new decision D4-7 (existing responses carry local time without offset, ambiguous on a DST fall-back day).
+- T4.1: `POST /api/v1/appointments/{id}/cancel`, `CancellationService` (row lock, 404 -> 409 -> 422), codes `APPOINTMENT_ALREADY_CANCELLED` / `APPOINTMENT_ALREADY_STARTED`, `cancelledAt` on `AppointmentResponse`, test hook `BookingAttemptListener.afterCancelLock`.
+- T4.2: `GET /api/v1/dealerships/{id}/availability`, `AvailabilityController` (booking/web), `AvailabilityService`, `SlotFinder` (candidates from `SlotGrid` + `BookingRules.isWithinWindow` + `BookingRules.fitsOneInterval`, extracted from the existing checks; one busy-time query per resource type per day; overlap in memory with `TimeSlot.overlaps`). `BookingService` now reads duration and opening hours through `SlotFinder`.
+- T4.4: `suggestedStartTimes` on every NOT_BOOKABLE, added in one place in `BookingService.book`, fresh read-only transaction; `BusinessException.withSuggestedStartTimes`.
+- Tests: `SlotFinderTest`, `CancelApiIT`, `CancelConcurrencyIT`, `AvailabilityApiIT` (incl. T4.3), `SuggestionsApiIT`, `F3FlowIT`, `F4FlowIT`, `F5FlowIT`; new cases in `ErrorCodeTest`, `ApiExceptionHandlerTest`, `AppointmentMapperTest`, `BookingConcurrencyIT`; `AppointmentApiIT` 409 helpers now also require `suggestedStartTimes` (stronger, nothing weakened).
+- Docs: flows f3/f4/f5, f1 (409 carries suggestions, F2 note), c4-3, plan.md rule 9 amendment (F2), CLAUDE.md (rule 8c exception, repo state, D4-1..D4-7), OQ-23 note (query cost).
+
+**AI's own verification:**
+- `./mvnw verify` (host JDK 21, Testcontainers PostgreSQL 16): surefire `Tests run: 190, Failures: 0`, failsafe `Tests run: 101, Failures: 0`, BUILD SUCCESS (baseline before Phase 4: 168 / 65).
+- `BookingConcurrencyIT` + `CancelConcurrencyIT` 5 runs in a row: all green.
+- T4.3 books every quarter hour of a day (96) on fresh data and asserts 201 if and only if listed.
+- Mutation 1 (opening-interval rule removed from `SlotFinder`): 6 `SlotFinderTest` and 9 `AvailabilityApiIT` failures; with the size guard relaxed the core T4.3 assertion alone reports 140 `listed=true booking=422` mismatches. Files restored.
+- Mutation 2a (no row lock) and 2b (no status check): `CancelConcurrencyIT` fails with `[200, 200]`; 2b also fails 2 `CancelApiIT` tests. Files restored.
+- cURL demo on the seed (refused booking with suggestions -> book a suggestion 201 -> cancel -> the start is listed again), then `docker compose down -v`.
+- All Mermaid diagrams in `docs/architecture` parse with the `mermaid` npm package.
+
+**Issues / surprises:**
+- Docker Hub answered 429 for `eclipse-temurin`, so `docker compose run --rm test` and `docker compose up --build` could not build the image. Tests ran with `./mvnw verify` on the host; the demo ran with `./mvnw spring-boot:run -Dspring-boot.run.profiles=demo` (compose `postgres` only).
+- The demo showed the cancel body with nanosecond `cancelledAt` while the database keeps microseconds (the GET differed). Fixed by truncating to microseconds; re-checked with cURL. Not caught by tests because the test clock has zero nanoseconds.
+- The first versions of f3/f4/f5 had `;` inside Mermaid messages (the Phase 3 F1 bug again); found by the parse check and fixed.
+- "Today's starts before now are not listed" is tested in `SlotFinderTest` only: the API tests share one fixed clock at midnight.
+
+**Not verified:** rendering on GitHub; the Docker image build and `docker compose run --rm test` (Docker Hub rate limit); the autumn DST day at API level (beyond the fixed clock's horizon, covered in `SlotFinderTest`); suggestions query count measured (stated from the code, not counted).
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** tech lead chose F2 option (a) and D4-7 (offset local times in new shapes), and approved the checklist (D4-1..D4-6 as recommended, `cancelledAt`, cancel test hook).
