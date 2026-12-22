@@ -1,0 +1,66 @@
+package vuluu.com.keyloopservicescheduler.booking.support;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import vuluu.com.keyloopservicescheduler.booking.service.BookingAttemptListener;
+import vuluu.com.keyloopservicescheduler.booking.service.ResourceClash;
+
+/**
+ * Test-only {@link BookingAttemptListener} (P-3, T3.4): records every call and runs an optional hook before each
+ * insert, used for the P-4 delay and for inserting a competing appointment (T3.6). Thread-safe, because the
+ * natural race test calls it from several threads. {@link AbstractApiIT} resets it before every test.
+ */
+public class RecordingAttemptListener implements BookingAttemptListener {
+
+  /** Runs before an insert attempt; may sleep or write to the database. */
+  @FunctionalInterface
+  public interface BeforeInsertHook {
+    void run(int attempt, long technicianId, long bayId) throws Exception;
+  }
+
+  public record Attempt(int attempt, long technicianId, long bayId) {
+  }
+
+  public record Clash(int attempt, ResourceClash clash) {
+  }
+
+  private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
+  private final List<Clash> clashes = new CopyOnWriteArrayList<>();
+  private volatile BeforeInsertHook hook = (attempt, technicianId, bayId) -> { };
+
+  public void beforeInsertDo(BeforeInsertHook hook) {
+    this.hook = hook;
+  }
+
+  public void reset() {
+    attempts.clear();
+    clashes.clear();
+    hook = (attempt, technicianId, bayId) -> { };
+  }
+
+  public List<Attempt> attempts() {
+    return List.copyOf(attempts);
+  }
+
+  public List<Clash> clashes() {
+    return List.copyOf(clashes);
+  }
+
+  @Override
+  public void beforeInsert(int attempt, long technicianId, long bayId) {
+    attempts.add(new Attempt(attempt, technicianId, bayId));
+    try {
+      hook.run(attempt, technicianId, bayId);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    } catch (Exception e) {
+      throw new IllegalStateException("beforeInsert hook failed", e);
+    }
+  }
+
+  @Override
+  public void onClash(int attempt, ResourceClash clash) {
+    clashes.add(new Clash(attempt, clash));
+  }
+}

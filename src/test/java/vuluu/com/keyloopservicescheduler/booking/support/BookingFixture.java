@@ -73,6 +73,12 @@ public final class BookingFixture {
     return id;
   }
 
+  /** Another vehicle of {@code owner}; {@code vin} must be a valid 17-character VIN (OQ-13). */
+  public long vehicle(String vin, long owner) {
+    return id("INSERT INTO vehicle (vin, owner_customer_id, make, model) VALUES (?, ?, 'VW', 'Golf') RETURNING id",
+        vin, owner);
+  }
+
   public long bay(String name, String bayType) {
     return bayAt(london, name, bayType);
   }

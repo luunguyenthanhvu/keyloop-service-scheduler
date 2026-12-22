@@ -37,7 +37,8 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - `compose.yaml`: `postgres` (`postgres:16-alpine`, db/user/password `scheduler`), `app` (built from `Dockerfile`, profile `demo`, port 8080) and `test` (compose profile `test`, runs `./mvnw verify`). Run: `docker compose up --build`; reset: `docker compose down -v`; tests: `docker compose run --rm test`.
 - Flyway: schema `db/migration/V1__schema.sql`; demo data `db/seed/V100__demo_data.sql`, loaded only with the `demo` profile (`application-demo.properties`). JPA entities and repositories in `domain` (`ddl-auto=validate`).
 - Test dependency ArchUnit 1.5.1 (P-11). `common/observability` is still only a `package-info.java` (Phase 5).
-- Phase 2 API: `POST /api/v1/appointments`, `GET /api/v1/appointments/{id}`; one insert attempt, no 23P01 mapping or retry yet (Phase 3). `spring.jackson.deserialization.fail-on-unknown-properties=true`.
+- Phase 2 API: `POST /api/v1/appointments`, `GET /api/v1/appointments/{id}`. `spring.jackson.deserialization.fail-on-unknown-properties=true`.
+- Phase 3 concurrency: `BookingService.insertWithRetry` makes up to 10 insert attempts; after a clash the replacement is a random free id (`CandidateOrdering.replacement`, D3-4). The read-back runs outside the retry. `ExclusionViolationClassifier` maps 23P01 + constraint name / 40P01 from `PSQLException` to `ResourceClash` (PostgreSQL driver is compile scope for this). Row locks `lockById` (PESSIMISTIC_WRITE) on Vehicle/Technician/ServiceBay repositories. Test seam `BookingAttemptListener` (`NoOpBookingAttemptListener` in production; tests use `RecordingAttemptListener` via `AttemptListenerTestConfig`, imported by `AbstractApiIT`). Race tests in `BookingConcurrencyIT`.
 - Tests: unit tests `*Test` run by surefire; `*IT` (API tests, `FxFlowIT`) run by failsafe (declared in `pom.xml`, configured by the Boot parent). Both run in `./mvnw verify`.
 - Base package: `vuluu.com.keyloopservicescheduler`.
 
@@ -50,7 +51,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [OQ-5] 15-minute grid in local time; `SlotGrid.MINUTES` code constant shared with DB CHECKs; off-grid -> 400 (2026-12-21)
 - [OQ-6] Exact time; 409 lists all reasons incl. `SLOT_TAKEN_CONCURRENTLY`; SHOULD `suggestedStartTimes`; natural + forced race tests (2026-12-21)
 - [OQ-7] SHOULD: day listing `GET /api/v1/dealerships/{id}/availability?serviceTypeId&date`; every listed slot must be bookable (2026-12-21)
-- [OQ-8] System assigns by id via `CandidateOrdering`; named constraints; retry only on 23P01 with our names (2026-12-21)
+- [OQ-8] System assigns by id via `CandidateOrdering`; named constraints; retry only on 23P01 with our names (2026-12-21). Amended 2026-12-22: D3-1 fresh re-query of the clashing resource type; D3-2 40P01 deadlock retried with the same ids; D3-4 the first choice stays lowest id, a replacement is a random free id
 - [OQ-9] One required skill per service type; technicians have skill sets; `skill.code` UNIQUE (2026-12-21)
 - [OQ-10] Bay type must equal the service type's required bay type (2026-12-21)
 - [OQ-11] PROVISIONAL: technicians available during opening hours; shifts are NICE-TO-HAVE (2026-12-21)
@@ -59,7 +60,7 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [OQ-14] Request has `vehicleId` only; customer = vehicle owner, snapshotted; no auth (2026-12-21)
 - [OQ-15] `db/migration` schema, `db/seed` demo data (run profile only); tests create own data (2026-12-21)
 - [OQ-16] `POST` -> 201 + Location; `GET` by id; statuses CONFIRMED/CANCELLED (2026-12-21)
-- [OQ-17] DB enforcement only: EXCLUDE gist on tstzrange WHERE CONFIRMED; one READ COMMITTED tx per attempt; max 3 attempts (2026-12-21)
+- [OQ-17] DB enforcement only: EXCLUDE gist on tstzrange WHERE CONFIRMED; one READ COMMITTED tx per attempt; max 3 attempts (2026-12-21). Amended 2026-12-22 (D3-3): row locks on vehicle, technician, bay (that order) before the insert, contention only, not the guard; (D3-4) max 10 attempts instead of 3
 - [OQ-18] Idempotency-Key NICE-TO-HAVE (2026-12-21)
 - [OQ-19] Cancel MUST; twice -> 409; started -> 422; no rescheduling (2026-12-21)
 - [OQ-20] `appointment_vehicle_no_overlap`; 409 `VEHICLE_ALREADY_BOOKED` + `conflictingAppointmentId`; no retry (2026-12-21)

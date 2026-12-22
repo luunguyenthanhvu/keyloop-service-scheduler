@@ -20,7 +20,7 @@
 8. **Architecture docs** ([architecture/](architecture/)). (a) Agents read `docs/architecture/` before writing code. (b) A PR that changes structure (tables, keys, constraints, containers, packages) or a flow updates the affected diagram in the same PR. (c) Flows F1..F5 each get a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow, and exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step.
 9. **Flows F1..F5** (defined 2026-12-21, tech lead Q8):
    - **F1 Create booking** (Phase 2): `POST /api/v1/appointments`, validation, rules, availability check, insert, `201` + `Location`; then `GET` by id.
-   - **F2 Lost race and retry** (Phase 3): exclusion violation 23P01, constraint name, replace the clashing resource, max 3 attempts.
+   - **F2 Lost race and retry** (Phase 3): exclusion violation 23P01, constraint name, replace the clashing resource, max 10 attempts (was 3; D3-4, 2026-12-22).
    - **F3 Cancel** (Phase 4): `POST /api/v1/appointments/{id}/cancel`.
    - **F4 Day availability** (Phase 4): `GET /api/v1/dealerships/{id}/availability`.
    - **F5 Suggested start times** (Phase 4): `suggestedStartTimes` in the 409 body.
@@ -103,7 +103,7 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 |---|---|---|
 | T3.1 | Each insert attempt in its own READ COMMITTED transaction; `saveAndFlush` | OQ-17 |
 | T3.2 | Map SQLSTATE 23P01 + constraint name to TECHNICIAN / BAY / VEHICLE (read from the PostgreSQL error, not message text); retry only for ours | OQ-8 |
-| T3.3 | Retry: replace only the clashing resource, max 3 attempts, then `SLOT_TAKEN_CONCURRENTLY`; vehicle clash -> `VEHICLE_ALREADY_BOOKED` + `conflictingAppointmentId`, no retry | OQ-6, 17, 20 |
+| T3.3 | Retry: replace only the clashing resource, max 10 attempts (was 3; D3-4, 2026-12-22), then `SLOT_TAKEN_CONCURRENTLY`; vehicle clash -> `VEHICLE_ALREADY_BOOKED` + `conflictingAppointmentId`, no retry | OQ-6, 17, 20 |
 | T3.4 | Test seam between pre-check and insert (P-3) | |
 | T3.5 | **Natural race test**: N threads, last slot: exactly 1 confirmed, others 409 with any of the reasons, exactly one overlapping row in the database; simulated pre-insert delay so the race really happens (P-4) | REQ-2.8 |
 | T3.6 | **Forced race tests**: no alternative -> `SLOT_TAKEN_CONCURRENTLY`; free second technician -> only the technician replaced; same vehicle -> `VEHICLE_ALREADY_BOOKED` | OQ-6, 8, 20 |

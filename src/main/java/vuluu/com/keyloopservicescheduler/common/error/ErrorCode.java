@@ -9,8 +9,7 @@ import org.springframework.http.HttpStatus;
  * callers pass the code and the template arguments ({@code new BusinessException(code, args...)}); checked by
  * {@code ErrorCodeTest}.
  *
- * <p>Codes used only by later phases ({@code SLOT_TAKEN_CONCURRENTLY}, cancel codes) are added in the phase that
- * first returns them.
+ * <p>Codes used only by later phases (cancel codes) are added in the phase that first returns them.
  */
 public enum ErrorCode {
 
@@ -37,6 +36,9 @@ public enum ErrorCode {
   NO_BAY_AVAILABLE(Category.CONFLICT_REASON, "No bay of the required type is free for the whole interval"),
   /** OQ-20; comes with {@code conflictingAppointmentId}. */
   VEHICLE_ALREADY_BOOKED(Category.CONFLICT_REASON, "The vehicle already has an overlapping confirmed appointment"),
+  /** OQ-6, OQ-17: lost the race at insert time and no replacement was left or all attempts were used (T3.3, D3-4). */
+  SLOT_TAKEN_CONCURRENTLY(Category.CONFLICT_REASON,
+      "The slot was taken by a concurrent booking and no other qualified technician or bay was free"),
 
   // ---- BUSINESS_RULE (422): well-formed but breaks a business rule --------------------------------------------
   /** BR-5 (OQ-21, G1). */

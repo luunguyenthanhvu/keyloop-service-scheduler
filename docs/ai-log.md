@@ -327,3 +327,100 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
 
 **Decisions made:** none.
+
+---
+
+## 2026-12-21/22: Phase 3 concurrency (issue #6): 23P01 mapping, retry, race tests
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5, Docker only (P-7; local JDK is 17, so every run used `docker compose run --rm --build test`).
+
+**Delegated:** Phase 3 per the tech lead's brief: T3.1-T3.7, binding decisions OQ-6/8/17/20, D3-1 (fresh re-query after a clash), P-3/P-4 seam and delay, `SLOT_TAKEN_CONCURRENTLY`, docs in the same branch. Checklist reviewed first; "go" given. No commit or push.
+
+**AI produced:**
+- Branch `feat/p3-concurrency` from `origin/main` (Phase 2 already merged, PR #14).
+- `ResourceClash` (TECHNICIAN, BAY, VEHICLE, DEADLOCK) and `ExclusionViolationClassifier`: SQLSTATE and constraint name read from `PSQLException.getServerErrorMessage()`, never from message text. PostgreSQL driver moved from runtime to compile scope for this (approved with the checklist).
+- `BookingService.book`: up to 3 attempts, each in its own READ COMMITTED transaction. Technician or bay clash -> fresh read-only re-query of that type (D3-1); vehicle clash -> 409 `VEHICLE_ALREADY_BOOKED` + id, no retry; nothing left or 3 attempts used -> 409 `SLOT_TAKEN_CONCURRENTLY`; anything else rethrown (500).
+- `BookingAttemptListener` + `NoOpBookingAttemptListener` (P-3); test `RecordingAttemptListener` via `AttemptListenerTestConfig`, imported by `AbstractApiIT` (one cached context for all ITs).
+- `AvailabilityChecker`: single-resource query methods, reused by the re-query.
+- After the findings below: D3-2 (40P01 -> retry with the same ids) and D3-3 (`lockById` PESSIMISTIC_WRITE on Vehicle, Technician, ServiceBay repositories, locked in that order before the insert).
+- Tests: `ExclusionViolationClassifierTest` (8), 9 new `BookingServiceTest` cases (retry paths, deadlock, lock order), `ErrorCodeTest` group updated, `BookingConcurrencyIT` (natural race + 4 forced races: no alternative technician, second technician, second bay, same vehicle).
+- Docs: F1 flow (lock step, retry steps F1.8a-F1.8f), c4-3, OQ-8 and OQ-17 dated amendments, CLAUDE.md.
+
+**Findings (found by the natural race test):**
+1. With D3-1 only, the natural race gave `[500, 500, 500, 500, 201, 500, 500, 500]`: the losers failed with SQLSTATE 40P01, not 23P01 (`deadlock detected ... while checking exclusion constraint on tuple (0,1) in relation "appointment"`). Two uncommitted conflicting inserts wait on each other's transaction. Under OQ-8 that was a 500. The forced races could not show this because their competitor is already committed. Stopped and asked; tech lead chose D3-2.
+2. With D3-2 the test was green (one 201, seven 409) but slow: 23 deadlocks, exactly one per second (`deadlock_timeout`), because PostgreSQL breaks one cycle per detector run and retried losers rejoin the cycle. The AI's assumption behind D3-2 ("the retry meets a committed winner") was wrong under a pile-up. Stopped and asked; tech lead chose D3-3 row locks, with conditions (JPQL `@Lock`, `beforeInsert` outside the write transaction, assert no deadlock and print the time, T3.7 must still fail, dated amendment of OQ-17).
+
+**AI's own verification (outputs in the session):**
+- Before/after with the same test (throwaway run with the three `lockById` calls commented out, file restored from a copy afterwards):
+  - without row locks: `T3.5 natural race: 8 requests in 23557 ms, statuses [409, 409, 409, 409, 201, 409, 409, 409]`, 23 DEADLOCK clashes (attempts 1-3); the new no-deadlock assertion failed as intended.
+  - with row locks: `8 requests in 656 ms, statuses [409, 409, 409, 409, 409, 201, 409, 409]`, 7 TECHNICIAN clashes on attempt 1, no deadlock.
+- Hibernate SQL (show-sql): `... from vehicle v1_0 where v1_0.id=? for no key update of v` (same for technician and service_bay). `FOR NO KEY UPDATE` conflicts with itself, not with the KEY SHARE that FK checks take.
+- `BookingConcurrencyIT` 5 runs in a row, all `Tests run: 5, Failures: 0`: 706, 635, 675, 661, 647 ms for the natural race.
+- T3.7 mutation (throwaway `ALTER TABLE appointment DROP CONSTRAINT appointment_technician_no_overlap, DROP CONSTRAINT appointment_bay_no_overlap, DROP CONSTRAINT appointment_vehicle_no_overlap` at the start of `naturalRace`, row locks kept; file restored afterwards):
+  ```
+  [ERROR] BookingConcurrencyIT.naturalRace:77 [REQ-2.8 exactly one winner, all others 409: [201, 201, 201, 201, 201, 201, 201, 201]]
+  [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+  [ERROR] BUILD FAILURE
+  ```
+  The row locks do not prevent double booking; the constraints are the guard.
+- Full `docker compose run --rm test` (`./mvnw verify`) on the finished tree: surefire `Tests run: 165, Failures: 0`, failsafe `Tests run: 64, Failures: 0`, BUILD SUCCESS; natural race `8 requests in 653 ms`, 7 TECHNICIAN clashes on attempt 1, no deadlock.
+- Self-review of the diff before reporting: one comment in `BookingService` (F1.8f) still said "the winner is committed by then", the assumption finding 2 disproved; reworded to "safety net only, a deadlock is not expected with the D3-3 row locks", then `verify` re-run: surefire `Tests run: 165, Failures: 0`, failsafe `Tests run: 64, Failures: 0`, BUILD SUCCESS, natural race 617 ms, 7 TECHNICIAN clashes on attempt 1.
+
+**Issues / surprises:** the two findings above. Review note on condition 2 of D3-3: the tech lead's reason was that the competing insert's FK check needs KEY SHARE on rows we hold FOR UPDATE. Hibernate actually emits `FOR NO KEY UPDATE`, which does not conflict with KEY SHARE, so that particular hang would not occur with this lock mode. The condition is kept anyway: holding row locks while a callback runs is wrong in any case, and `beforeInsert` already ran before the write transaction. A Docker run of `minlag/mermaid-cli` to render the F1 diagram was blocked by the tool's permission check, so the diagram was not rendered.
+
+**Not verified:** Mermaid rendering of the updated F1 diagram (syntax checked by reading only; semicolons removed). Behaviour with more than one app instance (same database, so the same mechanism applies, but not tested). Latency under sustained load (OQ-23: no load test).
+
+**What I changed/rejected:**
+- Gave the binding Phase 3 brief before any code: OQ-6/8/17/20 as decided, D3-1 (re-query the clashing resource type in a fresh read-only transaction, because the pre-check list is stale exactly during a race), the P-3 listener methods, the P-4 delay, the assertion that at least one loser was stopped by the database, SQLSTATE and constraint name read from `PSQLException` and never from text, and "no schema change without asking". Required a checklist and waited before "go".
+- Approved the checklist as written, including moving the PostgreSQL driver to compile scope.
+- 40P01 (finding 1): chose the AI's recommendation, retry with the same ids (D3-2). Rejected "409 at once" (gives up although a second technician may be free), advisory locks at that point, and "keep 500" (the T3.5 assertion would have had to be weakened).
+- Pile-up of 23 s (finding 2): did not accept a green but slow result. Chose row locks (D3-3) over keeping D3-2 alone and over advisory locks (keys need a namespace and are invisible in the schema), with five conditions: (1) JPQL `@Lock(PESSIMISTIC_WRITE)`, no native SQL (P-2), lock order vehicle, technician, bay, D3-2 kept as a safety net; (2) `beforeInsert` called before the write transaction opens; (3) the natural race asserts the deadlock path is not hit and prints the time, with before/after timing as evidence; (4) T3.7 must still fail with the constraints dropped; (5) no silent edit of OQ-17: a dated amendment ("DB enforcement only" still holds, locks only reduce contention), plus the F1 diagram and this log.
+- Asked the AI to review its work and fill this section before reporting.
+
+**Decisions made:** tech lead approved compile scope for the PostgreSQL driver (checklist), D3-2 (40P01 retried with the same technician and bay, counts towards the 3 attempts) and D3-3 (row locks on vehicle, technician, bay in that order before the insert, contention only; OQ-17 amended, not replaced). No schema change.
+
+---
+
+## 2026-12-22: Commit, push and PR for Phase 3
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** review the Phase 3 work and fill "What I changed/rejected"; then commit and push `feat/p3-concurrency` and open the PR into `main`; then this entry.
+
+**AI produced:** commit `7ead90d` (24 files, author luunguyenthanhvu, no AI attribution) pushed to `origin/feat/p3-concurrency`; PR #15 into `main` (closes #6) with the change summary, both findings with D3-2/D3-3, test evidence and the not-verified list; this ai-log entry as a separate commit.
+
+**AI's own verification:** before the commit: nothing pre-staged (`git diff --cached --stat` empty), the 24 staged files were exactly the Phase 3 changes, no secret-like files; last `docker compose run --rm test` on the committed content: surefire `Tests run: 165, Failures: 0`, failsafe `Tests run: 64, Failures: 0`, BUILD SUCCESS. After the push, local `feat/p3-concurrency` equals `origin/feat/p3-concurrency`.
+
+**Issues / surprises:** none.
+
+**Not verified:** CI (none configured); the PR is not merged by the AI.
+
+**What I changed/rejected:**
+- Explicitly overrode the default "AI never commits or pushes" rule (P-10) for this commit, push and PR, under my git identity only.
+
+**Decisions made:** none.
+
+---
+
+## 2026-12-22: Phase 3 review fixes: read-back outside the retry, wrong refusals under load, F1 diagram (PR #15)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.6. Work done in a separate copy and handed over as files; the tech lead then asked the AI to commit and push this change to `feat/p3-concurrency` (exception to P-10: GitHub is blocked on the tech lead's work computer).
+
+**Delegated:** run and review the project; assess the Codex review comment on PR #15; then fix three findings.
+
+**AI produced:**
+- Read-back (reported by the Codex bot): `get(id)` ran inside the retry's `try`, so a 40P01 while reading a committed booking repeated the insert and could answer 409 for a successful booking. The loop moved to `insertWithRetry`; the read-back runs after it.
+- D3-4 (found by running the app): with 10 technicians and 10 bays free, only 2-3 of 10 simultaneous requests were booked. Replacement is now a random free id (`CandidateOrdering.replacement`), at most 10 attempts instead of 3. Amends OQ-8 and OQ-17.
+- F1 diagram: a `;` in step F1.4 ended the Mermaid statement, so the diagram did not parse. Replaced by a comma; retry steps updated.
+- Tests: `readBackFailureDoesNotRepeatInsert`, `enoughResourcesForEveryone`, `ByIdCandidateOrderingTest`.
+
+**AI's own verification:**
+- Both regression tests failed on the old behaviour (`SLOT_TAKEN_CONCURRENTLY` for a committed booking; `[201, 409, 409, 409, 409, 201]` with 6 technicians and 6 bays free) and pass with the fixes.
+- `enoughResourcesForEveryone` repeated 1000 times: 0 failures, at most 8 attempts used.
+- Full `./mvnw verify`: surefire `Tests run: 168, Failures: 0`, failsafe `Tests run: 65, Failures: 0`, BUILD SUCCESS.
+- All Mermaid diagrams in `docs/architecture` parse with the `mermaid` npm package.
+
+**Issues / surprises:** the first version of the race test used 10 requests and failed 1 of 300 repeats, because one request used all 10 attempts. The test was reduced to 6 requests; the remaining limit is documented in OQ-17.
+
+**Not verified:** rendering on GitHub; `docker compose run --rm test` (run with a local JDK 21 instead). If the read-back itself fails, the client still gets 500 although the booking is stored; sending the request again returns 409 with its id (OQ-20).
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** tech lead approved D3-4 (random replacement, at most 10 attempts).
