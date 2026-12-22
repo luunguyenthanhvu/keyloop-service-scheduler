@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.MDC;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -34,12 +35,18 @@ class RequestIdApiIT extends AbstractApiIT {
   static final String TUE_0900 = "2027-01-05T09:00:00Z";
   static final String SAFE_ID = "client-req-42";
 
-  /** Test-only endpoint: the only way to reach the 500 path over HTTP without breaking production code. */
+  /** Test-only endpoints: the only way to reach the 500 and 503 paths over HTTP without breaking production code. */
   @RestController
   static class FailingController {
     @GetMapping("/test/fail")
     String fail() {
       throw new IllegalStateException("forced failure for the 500 path");
+    }
+
+    /** D5-11: what Spring throws when the database cannot be reached. */
+    @GetMapping("/test/unavailable")
+    String unavailable() {
+      throw new DataAccessResourceFailureException("Connection to db:5432 refused");
     }
   }
 
@@ -58,7 +65,8 @@ class RequestIdApiIT extends AbstractApiIT {
         Arguments.of("405 wrong method (Spring MVC)", 405),
         Arguments.of("409 not bookable", 409),
         Arguments.of("422 business rule", 422),
-        Arguments.of("500 unexpected", 500));
+        Arguments.of("500 unexpected", 500),
+        Arguments.of("503 database unavailable", 503));
   }
 
   MockHttpServletRequestBuilder requestFor(int status) {
@@ -81,6 +89,7 @@ class RequestIdApiIT extends AbstractApiIT {
       case 422 -> post("/api/v1/appointments").contentType(MediaType.APPLICATION_JSON)
           .content(booking.formatted(fx.vehicle1, fx.oil, fx.london, "2027-01-01T09:00:00Z"));
       case 500 -> get("/test/fail");
+      case 503 -> get("/test/unavailable");
       default -> throw new IllegalArgumentException("no request for " + status);
     };
   }
@@ -112,6 +121,21 @@ class RequestIdApiIT extends AbstractApiIT {
     if (status >= 400) {
       assertThat((String) JsonPath.read(response.getContentAsString(), "$.requestId")).isEqualTo(generated);
     }
+  }
+
+  @Test
+  @DisplayName("D5-11: a temporary DB failure over HTTP -> 503 SERVICE_UNAVAILABLE, Retry-After, requestId, no cause")
+  void serviceUnavailable() throws Exception {
+    MockHttpServletResponse response = mvc.perform(requestFor(503).header(RequestIdFilter.HEADER, SAFE_ID))
+        .andReturn().getResponse();
+
+    assertThat(response.getStatus()).isEqualTo(503);
+    assertThat(response.getHeader("Retry-After")).isEqualTo("5");
+    assertThat(response.getContentType()).startsWith("application/problem+json");
+    String body = response.getContentAsString();
+    assertThat((String) JsonPath.read(body, "$.code")).isEqualTo("SERVICE_UNAVAILABLE");
+    assertThat((String) JsonPath.read(body, "$.requestId")).isEqualTo(SAFE_ID);
+    assertThat(body).doesNotContain("5432");
   }
 
   @Test

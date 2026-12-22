@@ -41,8 +41,8 @@ public class BookingTelemetry {
    * Counter, one increment per {@link BookingService#book} call (D5-4). {@code result}: confirmed, not_bookable,
    * rejected, error. {@code reason}: {@code none} (confirmed); the 409 reasons joined with {@code +} in the fixed
    * {@link AvailabilityResult#reasons()} order (not_bookable, 8 values); the error code (rejected: NOT_FOUND,
-   * START_TIME_NOT_ON_GRID, START_TIME_IN_PAST, START_TIME_BEYOND_HORIZON, OUTSIDE_OPENING_HOURS); INTERNAL_ERROR
-   * (error).
+   * START_TIME_NOT_ON_GRID, START_TIME_IN_PAST, START_TIME_BEYOND_HORIZON, OUTSIDE_OPENING_HOURS); INTERNAL_ERROR or
+   * SERVICE_UNAVAILABLE (error, from {@link ErrorCode#forUnexpected}, the same rule as the HTTP status, D5-11).
    */
   public static final String OUTCOME = "booking.outcome";
   /** Timer around the whole {@link BookingService#book} call, 409 suggestions included; tag {@code result} (D5-5). */
@@ -50,7 +50,8 @@ public class BookingTelemetry {
   /**
    * Counter, one increment per conflict at insert time (a lost race), whether or not it leads to a retry: a vehicle
    * conflict and the conflict that ends in give-up are counted too (D5-5, renamed from booking.retry by the tech lead,
-   * 2026-12-22). {@code resource}: technician, bay, vehicle, deadlock.
+   * 2026-12-22). {@code resource}: technician, bay, vehicle, deadlock. Counted by {@link #countConflict} as soon as
+   * the clash is classified, before any follow-up query, so a failure after the clash cannot lose it (D5-10).
    */
   public static final String CONFLICT = "booking.conflict";
 
@@ -99,11 +100,15 @@ public class BookingTelemetry {
       return new Outcome("rejected", code.name(), fields);
     }
 
-    /** Anything unexpected (500); the cause is logged once by ApiExceptionHandler. */
-    public static Outcome error() {
+    /**
+     * Anything that is not a {@link vuluu.com.keyloopservicescheduler.common.error.BusinessException}: 500
+     * INTERNAL_ERROR or 503 SERVICE_UNAVAILABLE, as decided by {@link ErrorCode#forUnexpected} (D5-11). The cause is
+     * logged once by ApiExceptionHandler.
+     */
+    public static Outcome error(ErrorCode code) {
       Map<String, Object> fields = new LinkedHashMap<>();
-      fields.put("code", ErrorCode.INTERNAL_ERROR.name());
-      return new Outcome("error", ErrorCode.INTERNAL_ERROR.name(), fields);
+      fields.put("code", code.name());
+      return new Outcome("error", code.name(), fields);
     }
   }
 
@@ -131,13 +136,24 @@ public class BookingTelemetry {
     info("Booking " + outcome.result(), fields);
   }
 
-  /** One conflict at insert time (F1.8a): the counter and one INFO line with the action taken. */
-  public void conflict(int attempt, ResourceClash clash, ConflictAction action, Long replacementId) {
+  /**
+   * F1.8a: counts one conflict at insert time. Called once, right after the clash is classified and before any
+   * follow-up query (replacement lookup, conflicting appointment), so the count never depends on what happens next
+   * (D5-10).
+   */
+  public void countConflict(ResourceClash clash) {
     Counter.builder(CONFLICT)
         .description("Conflicts at insert time (lost races), whether or not they were retried")
         .tag("resource", clash.name().toLowerCase(Locale.ROOT))
         .register(registry)
         .increment();
+  }
+
+  /**
+   * One INFO line per conflict with the action taken (D5-3). If the follow-up lookup itself fails, there is no action
+   * and no line: the request's outcome line ({@code error}) and the error handler's log carry the same requestId.
+   */
+  public void logConflict(int attempt, ResourceClash clash, ConflictAction action, Long replacementId) {
     Map<String, Object> fields = new LinkedHashMap<>();
     fields.put("outcome", "conflict");
     fields.put("attempt", attempt);
@@ -157,13 +173,14 @@ public class BookingTelemetry {
     info("Cancel cancelled", fields);
   }
 
-  /** Cancel refused (404/409/422) or failed (500, code INTERNAL_ERROR). */
+  /** Cancel refused (404/409/422) or failed (500 INTERNAL_ERROR, 503 SERVICE_UNAVAILABLE). */
   public void cancelRefused(long appointmentId, ErrorCode code) {
+    boolean failed = code.status().is5xxServerError();
     Map<String, Object> fields = new LinkedHashMap<>();
-    fields.put("outcome", code == ErrorCode.INTERNAL_ERROR ? "cancel_error" : "cancel_refused");
+    fields.put("outcome", failed ? "cancel_error" : "cancel_refused");
     fields.put("appointmentId", appointmentId);
     fields.put("code", code.name());
-    info(code == ErrorCode.INTERNAL_ERROR ? "Cancel failed" : "Cancel refused", fields);
+    info(failed ? "Cancel failed" : "Cancel refused", fields);
   }
 
   /**

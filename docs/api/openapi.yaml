@@ -636,6 +636,7 @@ components:
           - OUTSIDE_OPENING_HOURS
           - APPOINTMENT_ALREADY_STARTED
           - INTERNAL_ERROR
+          - SERVICE_UNAVAILABLE
         conflictingAppointmentId:
           type: integer
           format: int64

@@ -7,6 +7,7 @@ import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.
 import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.CONFLICT_REASON;
 import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.INTERNAL;
 import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.NOT_FOUND;
+import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.UNAVAILABLE;
 import static vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category.VALIDATION;
 
 import java.time.LocalDateTime;
@@ -20,7 +21,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode.Category;
 
 /** The single error catalogue (P-9, OQ-22): groups, statuses and message templates. */
@@ -38,7 +46,8 @@ class ErrorCodeTest {
           ErrorCode.VEHICLE_ALREADY_BOOKED, ErrorCode.SLOT_TAKEN_CONCURRENTLY),
       BUSINESS_RULE, List.of(ErrorCode.START_TIME_IN_PAST, ErrorCode.START_TIME_BEYOND_HORIZON,
           ErrorCode.OUTSIDE_OPENING_HOURS, ErrorCode.APPOINTMENT_ALREADY_STARTED),
-      INTERNAL, List.of(ErrorCode.INTERNAL_ERROR));
+      INTERNAL, List.of(ErrorCode.INTERNAL_ERROR),
+      UNAVAILABLE, List.of(ErrorCode.SERVICE_UNAVAILABLE));
 
   @Test
   @DisplayName("P-9/OQ-22: every code is in exactly the agreed group")
@@ -50,7 +59,7 @@ class ErrorCodeTest {
   }
 
   @Test
-  @DisplayName("OQ-22: the HTTP status comes from the group (400/404/409/422/500)")
+  @DisplayName("OQ-22/D5-11: the HTTP status comes from the group (400/404/409/422/500/503)")
   void statusByGroup() {
     assertThat(VALIDATION.status()).isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(NOT_FOUND.status()).isEqualTo(HttpStatus.NOT_FOUND);
@@ -58,6 +67,7 @@ class ErrorCodeTest {
     assertThat(CONFLICT_REASON.status()).isEqualTo(HttpStatus.CONFLICT);
     assertThat(BUSINESS_RULE.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
     assertThat(INTERNAL.status()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+    assertThat(UNAVAILABLE.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     for (ErrorCode code : ErrorCode.values()) {
       assertThat(code.status()).as(code.name()).isEqualTo(code.category().status());
     }
@@ -132,5 +142,30 @@ class ErrorCodeTest {
     assertThat(ErrorCode.APPOINTMENT_ALREADY_CANCELLED.format(7L)).isEqualTo("Appointment 7 is already cancelled");
     assertThat(ErrorCode.APPOINTMENT_ALREADY_STARTED.format(7L, java.time.Instant.parse("2027-01-05T09:00:00Z")))
         .isEqualTo("Appointment 7 has already started (start 2027-01-05T09:00:00Z)");
+  }
+
+  @Test
+  @DisplayName("D5-11: temporary infrastructure failures -> SERVICE_UNAVAILABLE (503), subclasses included")
+  void temporaryFailuresAreUnavailable() {
+    List<Throwable> temporary = List.of(
+        new DataAccessResourceFailureException("db down"),
+        new CannotGetJdbcConnectionException("no connection"),
+        new TransientDataAccessResourceException("resource busy"),
+        new QueryTimeoutException("statement timeout"),
+        new CannotCreateTransactionException("cannot open transaction"));
+    assertThat(temporary).allSatisfy(e -> assertThat(ErrorCode.forUnexpected(e))
+        .as(e.getClass().getSimpleName()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE));
+  }
+
+  @Test
+  @DisplayName("D5-11: anything else -> INTERNAL_ERROR (500): bugs, constraint violations, lock failures")
+  void otherFailuresAreInternal() {
+    List<Throwable> internal = List.of(
+        new IllegalStateException("bug"),
+        new NullPointerException(),
+        new DataIntegrityViolationException("not one of our constraints"),
+        new CannotAcquireLockException("lock"));
+    assertThat(internal).allSatisfy(e ->
+        assertThat(ErrorCode.forUnexpected(e)).as(e.getClass().getSimpleName()).isEqualTo(ErrorCode.INTERNAL_ERROR));
   }
 }

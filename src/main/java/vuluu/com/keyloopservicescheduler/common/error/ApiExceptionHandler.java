@@ -47,14 +47,30 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     return ResponseEntity.status(e.code().status()).body(problem);
   }
 
+  /** D5-11: seconds a client should wait before retrying a 503 ({@code Retry-After}). */
+  static final int RETRY_AFTER_SECONDS = 5;
+
+  /**
+   * Every other exception, classified by {@link ErrorCode#forUnexpected} (D5-11): a temporary infrastructure failure
+   * (database unreachable, no transaction, query timeout) -> 503 SERVICE_UNAVAILABLE with {@code Retry-After},
+   * logged at WARN; anything else -> 500 INTERNAL_ERROR, logged at ERROR. The exception's message is never returned.
+   */
   @ExceptionHandler(Exception.class)
   ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
-    log.error(ErrorCode.INTERNAL_ERROR.format(), e);
-    ProblemDetail problem =
-        ProblemDetail.forStatusAndDetail(ErrorCode.INTERNAL_ERROR.status(), ErrorCode.INTERNAL_ERROR.format());
-    problem.setProperty("code", ErrorCode.INTERNAL_ERROR.name());
+    ErrorCode code = ErrorCode.forUnexpected(e);
+    if (code == ErrorCode.SERVICE_UNAVAILABLE) {
+      log.warn(code.format(), e);
+    } else {
+      log.error(code.format(), e);
+    }
+    ProblemDetail problem = ProblemDetail.forStatusAndDetail(code.status(), code.format());
+    problem.setProperty("code", code.name());
     withRequestId(problem);
-    return ResponseEntity.internalServerError().body(problem);
+    ResponseEntity.BodyBuilder response = ResponseEntity.status(code.status());
+    if (code == ErrorCode.SERVICE_UNAVAILABLE) {
+      response.header(HttpHeaders.RETRY_AFTER, String.valueOf(RETRY_AFTER_SECONDS));
+    }
+    return response.body(problem);
   }
 
   @Override

@@ -338,6 +338,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A.**
 **Status: DECIDED (2026-12-21)**  
 **Decision:** Spring `ProblemDetail` (RFC 9457, which replaced 7807 with the same format), always with a machine-readable `code`. 400 malformed / validation / unknown field / off-grid; 404 unknown dealership, vehicle, service type or appointment; 409 not bookable (`reasons[]`); 422 well-formed but breaks a business rule.
+**Amended 2026-12-22 (Phase 5 review, D5-11, tech lead):** unexpected exceptions are classified in one place, `ErrorCode.forUnexpected`: a temporary infrastructure failure (database unreachable, no transaction, query timeout) -> 503 `SERVICE_UNAVAILABLE` with `Retry-After: 5`; anything else -> 500 `INTERNAL_ERROR`. Both are rendered by the one handler, `ApiExceptionHandler`.
 
 ---
 

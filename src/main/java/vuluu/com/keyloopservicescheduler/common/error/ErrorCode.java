@@ -1,7 +1,12 @@
 package vuluu.com.keyloopservicescheduler.common.error;
 
+import java.util.List;
 import java.util.Locale;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 /**
  * THE single catalogue of errors (P-9, OQ-6, OQ-20, OQ-22): every machine-readable code the API returns, its
@@ -9,7 +14,10 @@ import org.springframework.http.HttpStatus;
  * callers pass the code and the template arguments ({@code new BusinessException(code, args...)}); checked by
  * {@code ErrorCodeTest}.
  *
- * <p>Codes are added in the phase that first returns them (cancel codes: Phase 4, OQ-19).
+ * <p>Codes are added in the phase that first returns them (cancel codes: Phase 4, OQ-19; SERVICE_UNAVAILABLE:
+ * Phase 5 review, D5-11).
+ *
+ * <p>Exceptions that are not a {@link BusinessException} are classified in one place too: {@link #forUnexpected}.
  */
 public enum ErrorCode {
 
@@ -55,7 +63,30 @@ public enum ErrorCode {
 
   // ---- INTERNAL (500) -----------------------------------------------------------------------------------------
   /** Anything unexpected; the cause is logged, never returned. */
-  INTERNAL_ERROR(Category.INTERNAL, "Unexpected error");
+  INTERNAL_ERROR(Category.INTERNAL, "Unexpected error"),
+
+  // ---- UNAVAILABLE (503): a temporary infrastructure failure; the client may retry -----------------------------
+  /** D5-11: the database could not be reached, a transaction could not start, or a query timed out. */
+  SERVICE_UNAVAILABLE(Category.UNAVAILABLE, "The service is temporarily unavailable; retry later");
+
+  /**
+   * D5-11: the exceptions that mean "temporarily unavailable, retry later" rather than a bug. Spring translates
+   * driver and Hibernate errors into these types, so the list does not depend on the database.
+   */
+  private static final List<Class<? extends Throwable>> TEMPORARY_FAILURES = List.of(
+      DataAccessResourceFailureException.class,
+      TransientDataAccessResourceException.class,
+      QueryTimeoutException.class,
+      CannotCreateTransactionException.class);
+
+  /**
+   * The code for an exception that is not a {@link BusinessException} (D5-11): {@link #SERVICE_UNAVAILABLE} for a
+   * temporary infrastructure failure, otherwise {@link #INTERNAL_ERROR}. The one place that decides this: the error
+   * handler (HTTP status) and the booking telemetry (metric tag) both call it, so they never disagree.
+   */
+  public static ErrorCode forUnexpected(Throwable e) {
+    return TEMPORARY_FAILURES.stream().anyMatch(type -> type.isInstance(e)) ? SERVICE_UNAVAILABLE : INTERNAL_ERROR;
+  }
 
   /** Reason used with {@link #INVALID_REQUEST} when there is no body (Spring's own text would leak internals). */
   public static final String REASON_MISSING_BODY = "request body is missing or unreadable";
@@ -67,7 +98,8 @@ public enum ErrorCode {
     CONFLICT(HttpStatus.CONFLICT),
     CONFLICT_REASON(HttpStatus.CONFLICT),
     BUSINESS_RULE(HttpStatus.UNPROCESSABLE_CONTENT),
-    INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
+    INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR),
+    UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE);
 
     private final HttpStatus status;
 

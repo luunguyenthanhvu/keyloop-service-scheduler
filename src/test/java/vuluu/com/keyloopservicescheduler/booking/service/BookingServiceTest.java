@@ -2,6 +2,7 @@ package vuluu.com.keyloopservicescheduler.booking.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -23,6 +24,7 @@ import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.ski
 import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.technician;
 import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.vehicle;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -30,7 +32,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -42,13 +46,14 @@ import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
-import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
+import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
 import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
 import vuluu.com.keyloopservicescheduler.domain.Appointment;
@@ -94,6 +99,8 @@ class BookingServiceTest {
   final BookingAttemptListener listener = lenientMock(BookingAttemptListener.class);
 
   BookingService service;
+  /** The booking meters (D5-4, D5-5, D5-10); fresh for every test. */
+  final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   final Dealership london = dealership(1, "London", "Europe/London");
   final ServiceType oil = serviceType(10, "OIL", 60, skill(100, "GEN"), BayType.GENERAL);
@@ -110,7 +117,7 @@ class BookingServiceTest {
         technicians, bays, appointments);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
         loader, new SlotFinder(loader, rules), rules, availability,
-        new ByIdCandidateOrdering(), new AppointmentMapper(), listener, new BookingTelemetry(new SimpleMeterRegistry()),
+        new ByIdCandidateOrdering(), new AppointmentMapper(), listener, new BookingTelemetry(meters),
         TransactionConfig.readOnly(txManager), TransactionConfig.readCommitted(txManager));
 
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
@@ -257,6 +264,19 @@ class BookingServiceTest {
       verify(txManager, atLeastOnce()).getTransaction(tx.capture());
       assertThat(tx.getAllValues()).allMatch(TransactionDefinition::isReadOnly);
     }
+
+    @Test
+    @DisplayName("D5-4/D5-11: suggestions fail on a temporary DB error -> outcome error{SERVICE_UNAVAILABLE}, once")
+    void suggestionsFailOnTemporaryDbError() {
+      preCheckReturns(new AvailabilityResult(List.of(), List.of(3L), List.of()));
+      // The pre-check passed; the suggestion lookup (SchedulingDataLoader.search) then cannot reach the database.
+      when(vehicles.existsById(20L)).thenThrow(new DataAccessResourceFailureException("db down"));
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1)))
+          .isInstanceOf(DataAccessResourceFailureException.class);
+
+      assertThat(outcomes()).containsExactly(entry("error/SERVICE_UNAVAILABLE", 1.0));
+    }
   }
 
   @Nested
@@ -359,6 +379,33 @@ class BookingServiceTest {
       assertThat(saved.getAllValues()).extracting(a -> a.getTechnician().getId()).containsExactly(4L, 4L);
       assertThat(saved.getAllValues()).extracting(a -> a.getServiceBay().getId()).containsExactly(3L, 15L);
       verify(availability, never()).freeTechnicianIds(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("D5-10: technician clash, then the replacement lookup fails -> the conflict is still counted once")
+    void technicianClashCountedWhenLookupFails() {
+      when(availability.freeTechnicianIds(anyLong(), anyLong(), any()))
+          .thenThrow(new DataAccessResourceFailureException("db down"));
+      when(appointments.saveAndFlush(any())).thenThrow(clash(ResourceClash.TECHNICIAN));
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1)))
+          .isInstanceOf(DataAccessResourceFailureException.class);
+
+      assertThat(conflicts()).containsExactly(entry("technician", 1.0));
+      // D5-11: the outcome uses the same rule as the HTTP status (503).
+      assertThat(outcomes()).containsExactly(entry("error/SERVICE_UNAVAILABLE", 1.0));
+    }
+
+    @Test
+    @DisplayName("D5-10: bay clash, then the replacement lookup fails with a bug -> counted once, outcome 500")
+    void bayClashCountedWhenLookupFails() {
+      when(availability.freeBayIds(anyLong(), any(), any())).thenThrow(new IllegalStateException("bug"));
+      when(appointments.saveAndFlush(any())).thenThrow(clash(ResourceClash.BAY));
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1))).isInstanceOf(IllegalStateException.class);
+
+      assertThat(conflicts()).containsExactly(entry("bay", 1.0));
+      assertThat(outcomes()).containsExactly(entry("error/INTERNAL_ERROR", 1.0));
     }
 
     @Test
@@ -552,5 +599,17 @@ class BookingServiceTest {
 
   private static <T> T lenientMock(Class<T> type) {
     return mock(type, withSettings().strictness(Strictness.LENIENT));
+  }
+
+  /** booking.conflict by resource tag, only the counters that moved (D5-10). */
+  Map<String, Double> conflicts() {
+    return meters.find(BookingTelemetry.CONFLICT).counters().stream()
+        .collect(Collectors.toMap(c -> c.getId().getTag("resource"), Counter::count));
+  }
+
+  /** booking.outcome as "result/reason" (D5-4). */
+  Map<String, Double> outcomes() {
+    return meters.find(BookingTelemetry.OUTCOME).counters().stream()
+        .collect(Collectors.toMap(c -> c.getId().getTag("result") + "/" + c.getId().getTag("reason"), Counter::count));
   }
 }

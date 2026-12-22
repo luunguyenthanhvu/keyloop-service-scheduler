@@ -24,7 +24,7 @@ import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
  * second cancel waits on the row lock, then sees CANCELLED. The slot is freed by the partial exclusion constraints
  * ({@code WHERE status = 'CONFIRMED'}); nothing else is written.
  *
- * <p>Every call ends with exactly one log line (D5-3): cancelled, refused with its code, or failed (500).
+ * <p>Every call ends with exactly one log line (D5-3): cancelled, refused with its code, or failed (500/503, D5-11).
  */
 @Service
 @RequiredArgsConstructor
@@ -46,7 +46,7 @@ public class CancellationService {
       telemetry.cancelRefused(appointmentId, e.code());
       throw e;
     } catch (RuntimeException e) {
-      telemetry.cancelRefused(appointmentId, ErrorCode.INTERNAL_ERROR);
+      telemetry.cancelRefused(appointmentId, ErrorCode.forUnexpected(e));
       throw e;
     }
     telemetry.cancelled(appointmentId);

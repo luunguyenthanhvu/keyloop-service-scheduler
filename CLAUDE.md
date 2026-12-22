@@ -101,11 +101,13 @@ Take-home technical assessment for Keyloop, **Scenario A: Unified Service Schedu
 - [D5-1] Request id: `OncePerRequestFilter` in `common/observability`, ordered first; MDC `requestId` removed in `finally`; generated id is a UUID; RFC 9457 bodies carry `requestId` (2026-12-22)
 - [D5-2] JSON logs: Spring Boot structured logging, ECS, only in `application-json.properties`; no extra dependency (2026-12-22)
 - [D5-3] One INFO line per booking outcome, per conflict and per cancel outcome; ids only, no VIN/name/email/phone; written by `booking/service/BookingTelemetry`, not by `BookingAttemptListener` (2026-12-22)
-- [D5-4] `booking.outcome{result,reason}`: one increment per `BookingService.book` call; result confirmed/not_bookable/rejected/error; reason `none`, the 409 reasons joined with `+` (8 values), the error code (5 values), or INTERNAL_ERROR; Spring MVC 400s are not counted (2026-12-22)
+- [D5-4] `booking.outcome{result,reason}`: one increment per `BookingService.book` call; result confirmed/not_bookable/rejected/error; reason `none`, the 409 reasons joined with `+` (8 values), the error code (5 values), or INTERNAL_ERROR / SERVICE_UNAVAILABLE (D5-11); Spring MVC 400s are not counted (2026-12-22)
 - [D5-5] `booking.duration{result}` timer around the whole `book()` call incl. suggestions, percentile histogram; `booking.conflict{resource}` (renamed from `booking.retry` by the tech lead) counts every conflict, retried or not; no meters for cancel/availability (2026-12-22)
 - [D5-6] Actuator health shows no details; info shows build info and the app name (2026-12-22)
 - [D5-7] `docs/api/openapi.yaml` is for API consumers and kept equal to the code by `OpenApiSpecIT`; deterministic; server `{baseUrl}` instead of a hard-coded localhost (2026-12-22)
 - [D5-8] cURL examples take the date from one shell variable (next Tuesday, GNU/BSD one-liner, manual fallback); every endpoint and status, real responses (2026-12-22)
+- [D5-10] Phase 5 review (Codex on PR #17): `booking.conflict` is counted by `BookingTelemetry.countConflict` right after the clash is classified, before any follow-up query, so a failing replacement lookup cannot lose it; the action line is logged separately (`logConflict`) (2026-12-22)
+- [D5-11] Phase 5 review: one rule for unexpected exceptions, `ErrorCode.forUnexpected`: temporary infrastructure failures (DataAccessResourceFailure, TransientDataAccessResource, QueryTimeout, CannotCreateTransaction) -> 503 `SERVICE_UNAVAILABLE` (new code, category UNAVAILABLE) with `Retry-After: 5`, else 500 `INTERNAL_ERROR`; used by `ApiExceptionHandler` (status) and `BookingTelemetry` (outcome reason) so they never disagree (2026-12-22)
 - [D5-9] Reference data as feature `catalog` (`catalog/web`, `catalog/service`); ArchUnit: every `web` package must not see `domain`, `common` must not see `catalog`, `catalog` must not see `booking` (2026-12-22)
 
 ## Package structure (P-8 revised, P-11)
@@ -127,7 +129,7 @@ catalog/service/      reference data reads and mapping (Phase 5, T5.6)
 - No `web` package depends on `domain`; `domain` must not depend on `booking`; `common` must not depend on `booking` or `catalog`; `catalog` must not depend on `booking`. Enforced by `ArchitectureTest`.
 - Database reads of the scheduling flows go through `booking/service/SchedulingDataLoader`; `SlotFinder` only computes (Phase 4 review).
 - Time-based rules take an injected `Clock`, never `Instant.now()`.
-- Errors: every code, its group (`ErrorCode.Category`: VALIDATION 400, NOT_FOUND 404, CONFLICT 409, CONFLICT_REASON, BUSINESS_RULE 422, INTERNAL 500) and its message template live only in `common/error/ErrorCode.java`. Throw `new BusinessException(code, args...)`; no free-text messages. Only `common/error` builds `ProblemDetail` (ArchitectureTest); `ErrorCodeTest` pins the classification.
+- Errors: every code, its group (`ErrorCode.Category`: VALIDATION 400, NOT_FOUND 404, CONFLICT 409, CONFLICT_REASON, BUSINESS_RULE 422, INTERNAL 500, UNAVAILABLE 503) and its message template live only in `common/error/ErrorCode.java`. Throw `new BusinessException(code, args...)`; no free-text messages. Any other exception is classified by `ErrorCode.forUnexpected` (503 or 500, D5-11). Only `common/error` builds `ProblemDetail` (ArchitectureTest); `ErrorCodeTest` pins the classification.
 - Style: `.editorconfig` (UTF-8, LF, 2-space indent, 120 columns). Every test `@DisplayName` names its REQ/OQ/BR/P id.
 - New features follow the same shape (`<feature>/web`, `<feature>/service`); create only the layers a feature needs.
 - Flows F1..F5 are defined in [docs/plan.md](docs/plan.md) section 1, rule 9.

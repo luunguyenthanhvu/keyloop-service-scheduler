@@ -24,7 +24,7 @@ public record ApiProblem(
     @Schema(description = "Machine-readable error code", allowableValues = {
         "INVALID_REQUEST", "START_TIME_NOT_ON_GRID", "NOT_FOUND", "NOT_BOOKABLE", "APPOINTMENT_ALREADY_CANCELLED",
         "START_TIME_IN_PAST", "START_TIME_BEYOND_HORIZON", "OUTSIDE_OPENING_HOURS", "APPOINTMENT_ALREADY_STARTED",
-        "INTERNAL_ERROR"})
+        "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"})
     String code,
     @ArraySchema(arraySchema = @Schema(description = "409 NOT_BOOKABLE only: every reason that applies (OQ-6)"),
         schema = @Schema(allowableValues = {"NO_QUALIFIED_TECHNICIAN_AVAILABLE", "NO_BAY_AVAILABLE",

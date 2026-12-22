@@ -12,12 +12,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -128,6 +131,30 @@ class ApiExceptionHandlerTest {
     assertThat(r.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
     assertThat(r.getBody().getDetail()).isEqualTo("Unexpected error");
     assertThat(r.getBody().getProperties()).containsEntry("code", "INTERNAL_ERROR");
+    assertThat(r.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNull();
+  }
+
+  @Test
+  @DisplayName("D5-11: database unreachable -> 503 SERVICE_UNAVAILABLE + Retry-After; the cause is never echoed")
+  void databaseUnavailable() {
+    ResponseEntity<ProblemDetail> r = handler.handleUnexpected(
+        new DataAccessResourceFailureException("Connection to db:5432 refused, user=scheduler"));
+
+    assertThat(r.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(r.getHeaders().getFirst(HttpHeaders.RETRY_AFTER))
+        .isEqualTo(String.valueOf(ApiExceptionHandler.RETRY_AFTER_SECONDS));
+    assertThat(r.getBody().getDetail()).isEqualTo("The service is temporarily unavailable; retry later");
+    assertThat(r.getBody().getProperties()).containsEntry("code", "SERVICE_UNAVAILABLE");
+    assertThat(r.getBody().toString()).doesNotContain("5432").doesNotContain("scheduler");
+  }
+
+  @Test
+  @DisplayName("D5-11: no transaction could be opened -> 503 SERVICE_UNAVAILABLE")
+  void transactionUnavailable() {
+    ResponseEntity<ProblemDetail> r = handler.handleUnexpected(new CannotCreateTransactionException("pool exhausted"));
+
+    assertThat(r.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(r.getBody().getProperties()).containsEntry("code", "SERVICE_UNAVAILABLE");
   }
 
   @Nested

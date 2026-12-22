@@ -577,3 +577,33 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Asked the AI to commit and push the branch (P-10 exception).
 
 **Decisions made:** tech lead approved the checklist with changes: `booking.retry` renamed `booking.conflict{resource}` (D5-5); `rejected` scope and "exactly one outcome per `book()` call" (D5-4); the spec is for API consumers, no hard-coded localhost, deterministic (D5-7); ArchUnit changes only after a baseline run, no rule weakened (D5-9); no test cut for time.
+
+## 2026-12-22: Phase 5 review round on PR #17: conflict count before the lookup, 503 for temporary DB failures
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Branch `feat/p5-observability` (PR #17), on top of `d7357ee`. Committed and pushed by the AI at the tech lead's request (P-10 exception).
+
+**Delegated:** check the Codex review comment on `BookingService.replaceOrGiveUp` ("count clashes before the replacement lookup"), then fix it. The tech lead asked for one central place that decides which error is returned, not a `try/catch` at each call site.
+
+**AI produced:**
+- Checked the comment with a throwaway unit test before changing anything: technician clash, then the replacement lookup throws -> `onClash` called, `booking.conflict` 0 series, outcome `error` 1. The comment was right; scope: TECHNICIAN and BAY only (VEHICLE logs before its read; DEADLOCK has no lookup). Test removed.
+- Explained why the existing global handler cannot fix it (at the handler the attempt and clash are gone, and `common` must not know `booking`), and that the error mapping is already central (`ErrorCode` + `ApiExceptionHandler`); the real gap was that every non-business exception became 500.
+- D5-10: `BookingTelemetry.countConflict(clash)` is called once, right after the clash is classified, before any follow-up query; the action line is `logConflict`. No `try/catch` added.
+- D5-11: new `ErrorCode.SERVICE_UNAVAILABLE` (category UNAVAILABLE, 503) and `ErrorCode.forUnexpected(Throwable)`, the one rule for non-business exceptions (temporary DB failures -> 503, else 500). `ApiExceptionHandler.handleUnexpected` uses it and adds `Retry-After: 5` (WARN instead of ERROR for 503). `BookingService.book` uses it for the outcome reason (`error/SERVICE_UNAVAILABLE`), so metric and HTTP status agree; the suggestions step moved into `bookWithSuggestions` so a failure there is classified too. `CancellationService` uses it for its failure line.
+- Tests: `ErrorCodeTest` (classification includes UNAVAILABLE, changed on purpose; which exceptions map to 503 and which to 500), `ApiExceptionHandlerTest` (503 + Retry-After, cause not echoed; 500 has no Retry-After), `BookingServiceTest` (clash then lookup failure, technician and bay: conflict counted once; suggestions failing on a DB error -> `error/SERVICE_UNAVAILABLE`), `RequestIdApiIT` (503 over HTTP: header, code, requestId, Retry-After). `docs/api/openapi.yaml` regenerated (one line: the new code in the `Problem` enum).
+- Docs: OQ-22 amendment, CLAUDE.md (D5-4 values, D5-10, D5-11, categories), f1 note, c4-3, curl-examples (503 not producible with cURL).
+
+**AI's own verification:**
+- `./mvnw verify` on the official `postgres:16-alpine`: surefire `Tests run: 220, Failures: 0`, failsafe `Tests run: 166, Failures: 0`, BUILD SUCCESS (before: 212 / 163).
+- Mutation 5 (`countConflict` call removed): 2 `BookingServiceTest` and 4 `BookingMetricsIT` failures. Mutation 6 (`forUnexpected` always INTERNAL_ERROR): 2 `BookingServiceTest`, 2 `ApiExceptionHandlerTest`, 1 `ErrorCodeTest`, 3 `RequestIdApiIT` failures. Files restored and compared byte for byte.
+- All Mermaid diagrams parse.
+
+**Issues / surprises:**
+- The workspace's Docker daemon had stopped between turns; the first verify run failed on "Could not find a valid Docker environment" (Testcontainers), not on the code. Restarted the daemon and re-ran.
+- A conflict whose replacement lookup fails has no conflict log line (only the counter); the request's outcome line (`error`) and the handler's WARN/ERROR line carry the same requestId. Chosen over a wrapper object to keep the change small; the tech lead can ask for `ConflictRecord` instead.
+
+**Not verified:** a real database outage against the running app (503 is tested with mocked and test-controller exceptions only); `docker compose run --rm test` and `docker compose up --build` (as before: the image cannot be built in this workspace); the `deadlock` conflict path.
+
+**What I changed/rejected:** (filled by the AI at the tech lead's request, from his decisions in the session)
+- Rejected a `try/catch` at the lookup site: errors must be handled in one class, and what each error returns must be decided up front.
+- Approved: count the conflict at classification (D5-10) and the 503 `SERVICE_UNAVAILABLE` mapping in the one handler with a new error code (D5-11), in one commit on PR #17.
+
+**Decisions made:** D5-10, D5-11 (tech lead, 2026-12-22).
