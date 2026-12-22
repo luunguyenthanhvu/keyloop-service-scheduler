@@ -1,0 +1,1526 @@
+{
+  "info": {
+    "name": "Keyloop Service Scheduler",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Black-box API tests for the running demo app (docker compose up --build). Run the whole collection in order (Collection Runner or newman): each request checks its own answer. The last folder cancels what the run booked, so the collection can be run again without resetting the database. Expected values assume London in winter (UTC); see docs/manual-testing.md."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// The demo day: the next Tuesday after today (both dealerships are open on Tuesday), or the",
+          "// collection variable \"dayOverride\" if you set it (yyyy-mm-dd, a Tuesday within the next 90 days).",
+          "const pad = n => String(n).padStart(2, '0');",
+          "const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;",
+          "let d;",
+          "const override = pm.collectionVariables.get('dayOverride');",
+          "if (override) {",
+          "  const [y, m, dd] = override.split('-').map(Number);",
+          "  d = new Date(y, m - 1, dd);",
+          "} else {",
+          "  d = new Date();",
+          "  d.setDate(d.getDate() + 1);",
+          "  while (d.getDay() !== 2) d.setDate(d.getDate() + 1);",
+          "}",
+          "pm.collectionVariables.set('day', fmt(d));",
+          "d.setDate(d.getDate() + 1);",
+          "pm.collectionVariables.set('dayAfter', fmt(d));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('X-Request-Id on every response', () => {",
+          "  pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^[A-Za-z0-9-]{1,64}$/);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "dayOverride",
+      "value": ""
+    },
+    {
+      "key": "day",
+      "value": ""
+    },
+    {
+      "key": "dayAfter",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1 Reference data",
+      "item": [
+        {
+          "name": "Dealerships",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 with the two demo dealerships', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d.map(x => x.timeZone)).to.eql(['Europe/London', 'Asia/Ho_Chi_Minh']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/dealerships"
+          }
+        },
+        {
+          "name": "Service types",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200; the EV battery check needs an EV bay', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ev = pm.response.json().find(s => s.code === 'EV_BATTERY_CHECK');",
+                  "  pm.expect(ev.requiredBayType).to.eql('EV');",
+                  "  pm.expect(ev.defaultDurationMinutes).to.eql(90);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/service-types"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 Day availability (F4)",
+      "item": [
+        {
+          "name": "Oil change slots in London on the demo day",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 for the requested local day', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.date).to.eql(pm.collectionVariables.get('day'));",
+                  "  pm.expect(b.timeZone).to.eql('Europe/London');",
+                  "  pm.expect(b.durationMinutes).to.eql(60);",
+                  "});",
+                  "pm.test('starts at opening time, 09:00 is free', () => {",
+                  "  const day = pm.collectionVariables.get('day');",
+                  "  const starts = pm.response.json().startTimes.map(t => t.startTime);",
+                  "  pm.expect(starts[0]).to.eql(day + 'T08:00:00Z');",
+                  "  pm.expect(starts).to.include(day + 'T09:00:00Z');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/dealerships/1/availability?serviceTypeId=1&date={{day}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 Book (F1)",
+      "item": [
+        {
+          "name": "Book an oil change, London 09:00",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.match(/\\/api\\/v1\\/appointments\\/\\d+$/);",
+                  "});",
+                  "const b = pm.response.json();",
+                  "pm.test('CONFIRMED, with a technician and a bay', () => {",
+                  "  pm.expect(b.status).to.eql('CONFIRMED');",
+                  "  pm.expect(b.technician.id).to.be.a('number');",
+                  "  pm.expect(b.serviceBay.id).to.be.a('number');",
+                  "  pm.expect(b.cancelledAt).to.eql(null);",
+                  "});",
+                  "pm.collectionVariables.set('apptOil', b.id);",
+                  "",
+                  "pm.test('end computed by the server, request id echoed', () => {",
+                  "  const day = pm.collectionVariables.get('day');",
+                  "  pm.expect(b.endTime).to.eql(day + 'T10:00:00Z');",
+                  "  pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('demo-book-1');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "demo-book-1"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T09:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Get the appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, same appointment', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get('apptOil')));",
+                  "  pm.expect(pm.response.json().status).to.eql('CONFIRMED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}"
+          }
+        },
+        {
+          "name": "Book in Ho Chi Minh with a local offset (duration override)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.match(/\\/api\\/v1\\/appointments\\/\\d+$/);",
+                  "});",
+                  "const b = pm.response.json();",
+                  "pm.test('CONFIRMED, with a technician and a bay', () => {",
+                  "  pm.expect(b.status).to.eql('CONFIRMED');",
+                  "  pm.expect(b.technician.id).to.be.a('number');",
+                  "  pm.expect(b.serviceBay.id).to.be.a('number');",
+                  "  pm.expect(b.cancelledAt).to.eql(null);",
+                  "});",
+                  "pm.collectionVariables.set('apptHcm', b.id);",
+                  "",
+                  "pm.test('local time kept, 150-minute override applied', () => {",
+                  "  const day = pm.collectionVariables.get('day');",
+                  "  pm.expect(b.timeZone).to.eql('Asia/Ho_Chi_Minh');",
+                  "  pm.expect(b.startTime).to.eql(day + 'T01:00:00Z');",
+                  "  pm.expect(b.localStartTime).to.eql(day + 'T08:00:00');",
+                  "  pm.expect(b.localEndTime).to.eql(day + 'T10:30:00');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 4,\n  \"serviceTypeId\": 2,\n  \"dealershipId\": 2,\n  \"startTime\": \"{{day}}T08:00:00+07:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 Not bookable (409, F5)",
+      "item": [
+        {
+          "name": "Setup: EV battery check, vehicle 2 at 10:00 (takes Alice)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.match(/\\/api\\/v1\\/appointments\\/\\d+$/);",
+                  "});",
+                  "const b = pm.response.json();",
+                  "pm.test('CONFIRMED, with a technician and a bay', () => {",
+                  "  pm.expect(b.status).to.eql('CONFIRMED');",
+                  "  pm.expect(b.technician.id).to.be.a('number');",
+                  "  pm.expect(b.serviceBay.id).to.be.a('number');",
+                  "  pm.expect(b.cancelledAt).to.eql(null);",
+                  "});",
+                  "pm.collectionVariables.set('apptEv', b.id);",
+                  "",
+                  "pm.test('assigned to Alice, the only EV technician in London', () => pm.expect(b.technician.id).to.eql(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 2,\n  \"serviceTypeId\": 3,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T10:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Same slot for vehicle 3: no qualified technician",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 NOT_BOOKABLE', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_BOOKABLE');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(409);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});",
+                  "",
+                  "pm.test('one reason and three suggestions', () => {",
+                  "  const b = pm.response.json();",
+                  "  const day = pm.collectionVariables.get('day');",
+                  "  const next = pm.collectionVariables.get('dayAfter');",
+                  "  pm.expect(b.reasons).to.eql(['NO_QUALIFIED_TECHNICIAN_AVAILABLE']);",
+                  "  pm.expect(b.suggestedStartTimes.map(s => s.startTime))",
+                  "    .to.eql([day + 'T11:30:00Z', next + 'T08:00:00Z', next + 'T08:15:00Z']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 3,\n  \"serviceTypeId\": 3,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T10:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Vehicle 1 at 09:30: two reasons and the conflicting appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 NOT_BOOKABLE', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_BOOKABLE');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(409);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});",
+                  "",
+                  "pm.test('every reason that applies, and the vehicle\\'s own appointment', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.reasons).to.have.members(['VEHICLE_ALREADY_BOOKED', 'NO_QUALIFIED_TECHNICIAN_AVAILABLE']);",
+                  "  pm.expect(b.conflictingAppointmentId).to.eql(Number(pm.collectionVariables.get('apptOil')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 3,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T09:30:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 Unknown reference (404)",
+      "item": [
+        {
+          "name": "Unknown vehicle",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(404);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 999,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T09:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 Malformed requests (400)",
+      "item": [
+        {
+          "name": "Broken JSON",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REQUEST', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"vehicleId\": 1,",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Client sends an end time",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REQUEST', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});",
+                  "",
+                  "pm.test('the unknown field is named', () => pm.expect(pm.response.json().detail).to.include('endTime'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T11:00:00Z\",\n  \"endTime\": \"{{day}}T12:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Start time without an offset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REQUEST', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T11:00:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Start time off the 15-minute grid",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 START_TIME_NOT_ON_GRID', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('START_TIME_NOT_ON_GRID');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T11:07:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Availability without serviceTypeId",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REQUEST', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/dealerships/1/availability?date={{day}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7 Business rules (422)",
+      "item": [
+        {
+          "name": "In the past",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 START_TIME_IN_PAST', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('START_TIME_IN_PAST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(422);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"2020-01-07T09:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "More than 90 days ahead",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 START_TIME_BEYOND_HORIZON', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('START_TIME_BEYOND_HORIZON');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(422);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"2030-01-08T09:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "After closing time",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 OUTSIDE_OPENING_HOURS', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('OUTSIDE_OPENING_HOURS');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(422);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 1,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T20:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Across the Ho Chi Minh lunch break",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 OUTSIDE_OPENING_HOURS', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('OUTSIDE_OPENING_HOURS');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(422);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 2,\n  \"startTime\": \"{{day}}T12:00:00+07:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8 Cancel (F3)",
+      "item": [
+        {
+          "name": "Cancel the oil change",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 CANCELLED with cancelledAt', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('CANCELLED');",
+                  "  pm.expect(pm.response.json().cancelledAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}/cancel"
+          }
+        },
+        {
+          "name": "Cancel it again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 APPOINTMENT_ALREADY_CANCELLED', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql('APPOINTMENT_ALREADY_CANCELLED');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(409);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}/cancel"
+          }
+        },
+        {
+          "name": "Cancel an unknown appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 NOT_FOUND', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(404);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/999999/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "9 Technician shifts",
+      "item": [
+        {
+          "name": "EV check at 13:00, after Alice's shift",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 NOT_BOOKABLE', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql('NOT_BOOKABLE');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(409);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});",
+                  "",
+                  "pm.test('no qualified technician; suggestions move to the next day', () => {",
+                  "  const b = pm.response.json();",
+                  "  const next = pm.collectionVariables.get('dayAfter');",
+                  "  pm.expect(b.reasons).to.eql(['NO_QUALIFIED_TECHNICIAN_AVAILABLE']);",
+                  "  pm.expect(b.suggestedStartTimes[0].startTime).to.eql(next + 'T08:00:00Z');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 3,\n  \"serviceTypeId\": 3,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T13:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "EV slots: only what fits Alice's shift and bookings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200; 11:30 listed, 10:00 (booked) and 11:45 (ends after 13:00) not', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const day = pm.collectionVariables.get('day');",
+                  "  const starts = pm.response.json().startTimes.map(t => t.startTime);",
+                  "  pm.expect(starts).to.include(day + 'T11:30:00Z');",
+                  "  pm.expect(starts).to.not.include(day + 'T10:00:00Z');",
+                  "  pm.expect(starts).to.not.include(day + 'T11:45:00Z');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/dealerships/1/availability?serviceTypeId=3&date={{day}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 Idempotency-Key",
+      "item": [
+        {
+          "name": "Book with a key",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A new key for every run, so the collection can be run again without resetting the database.",
+                  "pm.collectionVariables.set('idemKey', 'demo-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created with Location', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.match(/\\/api\\/v1\\/appointments\\/\\d+$/);",
+                  "});",
+                  "const b = pm.response.json();",
+                  "pm.test('CONFIRMED, with a technician and a bay', () => {",
+                  "  pm.expect(b.status).to.eql('CONFIRMED');",
+                  "  pm.expect(b.technician.id).to.be.a('number');",
+                  "  pm.expect(b.serviceBay.id).to.be.a('number');",
+                  "  pm.expect(b.cancelledAt).to.eql(null);",
+                  "});",
+                  "pm.collectionVariables.set('apptIdem', b.id);",
+                  "",
+                  "pm.test('first answer is not a replay', () => pm.expect(pm.response.headers.has('Idempotent-Replayed')).to.eql(false));",
+                  "pm.collectionVariables.set('idemLocation', pm.response.headers.get('Location'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T15:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Same key, same body: replay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 replay of the same appointment', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "  pm.expect(pm.response.headers.get('Location')).to.eql(pm.collectionVariables.get('idemLocation'));",
+                  "  pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get('apptIdem')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T15:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Same key, different body",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 IDEMPOTENCY_KEY_REUSED', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REUSED');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(422);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T16:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Malformed key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 INVALID_REQUEST', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST');",
+                  "});",
+                  "pm.test('RFC 9457 body with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.status).to.eql(400);",
+                  "  pm.expect(b.requestId).to.eql(pm.response.headers.get('X-Request-Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "has spaces"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T15:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel the keyed appointment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 CANCELLED', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('CANCELLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptIdem}}/cancel"
+          }
+        },
+        {
+          "name": "Replay after the cancel shows it as it is now",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 replay, status CANCELLED', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "  pm.expect(pm.response.json().status).to.eql('CANCELLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicleId\": 5,\n  \"serviceTypeId\": 1,\n  \"dealershipId\": 1,\n  \"startTime\": \"{{day}}T15:00:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 X-Request-Id",
+      "item": [
+        {
+          "name": "A valid id is echoed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('my-trace-123'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "my-trace-123"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}"
+          }
+        },
+        {
+          "name": "A log-injection attempt is replaced",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replaced by a generated UUID', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "abc%0A{\"level\":\"ERROR\"}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}"
+          }
+        },
+        {
+          "name": "An id with spaces is replaced",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replaced by a generated UUID', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "has spaces in it"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}"
+          }
+        },
+        {
+          "name": "A 65-character id is replaced",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('longId', 'a'.repeat(65));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replaced by a generated UUID', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{longId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptOil}}"
+          }
+        },
+        {
+          "name": "Unknown route: 404, id still echoed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 with the id', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('demo-404');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "demo-404"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/no-such-route"
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Actuator",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('UP, no component details', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('UP');",
+                  "  pm.expect(pm.response.json()).to.not.have.property('components');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        },
+        {
+          "name": "Info",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('app name and build info', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().app.name).to.eql('keyloop-service-scheduler');",
+                  "  pm.expect(pm.response.json().build).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/info"
+          }
+        },
+        {
+          "name": "Prometheus metrics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('booking metrics exported', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const t = pm.response.text();",
+                  "  pm.expect(t).to.include('booking_outcome_total{reason=\"none\",result=\"confirmed\"}');",
+                  "  pm.expect(t).to.include('booking_outcome_total{reason=\"none\",result=\"replayed\"}');",
+                  "  pm.expect(t).to.include('booking_duration_seconds_count');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 Cleanup",
+      "item": [
+        {
+          "name": "Cancel the Ho Chi Minh booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 CANCELLED', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptHcm}}/cancel"
+          }
+        },
+        {
+          "name": "Cancel the EV booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 CANCELLED', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/appointments/{{apptEv}}/cancel"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -48,6 +48,11 @@ paths:
       requestBody:
         content:
           application/json:
+            example:
+              dealershipId: 1
+              serviceTypeId: 1
+              startTime: 2027-01-05T09:00:00Z
+              vehicleId: 1
             schema:
               $ref: "#/components/schemas/CreateAppointmentRequest"
         required: true
@@ -182,7 +187,8 @@ paths:
     get:
       operationId: get
       parameters:
-      - in: path
+      - example: 1
+        in: path
         name: id
         required: true
         schema:
@@ -259,7 +265,8 @@ paths:
         appointment starts (server clock).
       operationId: cancel
       parameters:
-      - in: path
+      - example: 1
+        in: path
         name: id
         required: true
         schema:
@@ -400,21 +407,24 @@ paths:
         \ a closed day gives an empty list. Not a reservation."
       operationId: day
       parameters:
-      - in: path
+      - example: 1
+        in: path
         name: id
         required: true
         schema:
           type: integer
           format: int64
           exclusiveMinimum: 0
-      - in: query
+      - example: 1
+        in: query
         name: serviceTypeId
         required: true
         schema:
           type: integer
           format: int64
           exclusiveMinimum: 0
-      - in: query
+      - example: 2027-01-05
+        in: query
         name: date
         required: true
         schema:

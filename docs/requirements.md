@@ -75,33 +75,35 @@ The brief says: *"your design and implementation should consider scalability, pe
 
 ## 3. Deliverables checklist
 
-### 3.1 System Design Document (Part 1)
-- [ ] Architecture diagram
-- [ ] Brief description of each component's role
-- [ ] Explanation of the data flow
-- [ ] Chosen technologies with justifications
-- [ ] Observability strategy (logging, metrics, tracing)
-- [ ] Dedicated section: how GenAI was used in the design phase
-- [ ] Documented assumptions for ambiguous requirements
+Status 2026-12-22 (Phase 7, T7.3). A ticked box links to its artefact. Open: the tech lead's review of the AI Collaboration Narrative draft, and the video (T7.5).
+
+### 3.1 System Design Document (Part 1): [system-design.md](system-design.md)
+- [x] Architecture diagram ([section 2](system-design.md#2-architecture); C4 detail in [architecture/](architecture/))
+- [x] Brief description of each component's role ([component roles](system-design.md#component-roles))
+- [x] Explanation of the data flow ([section 4](system-design.md#4-data-flow); flows in [architecture/flows/](architecture/flows/))
+- [x] Chosen technologies with justifications ([section 6](system-design.md#6-technology-choices))
+- [x] Observability strategy (logging, metrics, tracing) ([section 7](system-design.md#7-observability))
+- [x] Dedicated section: how GenAI was used in the design phase ([section 12](system-design.md#12-how-genai-was-used-in-the-design-phase))
+- [x] Documented assumptions for ambiguous requirements ([section 9](system-design.md#9-assumptions), [assumptions.md](assumptions.md), [open-questions.md](open-questions.md))
 
 ### 3.2 Working code (Git repository)
-- [ ] Backend implementation fulfilling REQ-1 to REQ-3
-- [ ] RESTful API (REQ-4.1)
-- [ ] Persistent database (REQ-4.2)
-- [ ] Client mock: OpenAPI spec (REQ-4.3)
-- [ ] Client mock: cURL examples (REQ-4.3)
-- [ ] Test suite validating core business logic (REQ-4.5)
+- [x] Backend implementation fulfilling REQ-1 to REQ-3 (`src/main/java`; flow tests `F1FlowIT`, `F3FlowIT`, `F4FlowIT`, `F5FlowIT`)
+- [x] RESTful API (REQ-4.1) ([README, API at a glance](../README.md#api-at-a-glance))
+- [x] Persistent database (REQ-4.2) (PostgreSQL 16, Flyway `src/main/resources/db/migration`; [data-model.md](architecture/data-model.md))
+- [x] Client mock: OpenAPI spec (REQ-4.3) ([api/openapi.yaml](api/openapi.yaml), checked by `OpenApiSpecIT`)
+- [x] Client mock: cURL examples (REQ-4.3) ([curl-examples.md](curl-examples.md)); also a Swagger UI walkthrough and a Postman collection ([manual-testing.md](manual-testing.md))
+- [x] Test suite validating core business logic (REQ-4.5) (252 + 194 tests, [README, Tests](../README.md#tests))
 
-### 3.3 README.md
-- [ ] How to build
-- [ ] How to run
-- [ ] How to test
-- [ ] **AI Collaboration Narrative** section:
+### 3.3 README.md: [README.md](../README.md)
+- [x] How to build ([Build it](../README.md#build-it))
+- [x] How to run ([Run it](../README.md#run-it))
+- [x] How to test ([Test it](../README.md#test-it))
+- [ ] **AI Collaboration Narrative** section ([draft](../README.md#ai-collaboration-narrative), written by the AI from [ai-log.md](ai-log.md) at the tech lead's request; tick after the tech lead's review):
   - [ ] High-level strategy for guiding the AI
   - [ ] Process for verifying and refining its output
   - [ ] How final code quality was ensured
 
-### 3.4 Video (5 to 10 minutes)
+### 3.4 Video (5 to 10 minutes) (T7.5, tech lead)
 - [ ] Brief introduction: yourself and the chosen scenario
 - [ ] Walkthrough of system design and implementation highlights
 - [ ] AI collaboration story (1 to 2 minutes)
@@ -112,7 +114,7 @@ The brief says: *"your design and implementation should consider scalability, pe
 
 ## 4. Evaluation criteria and evidence
 
-The evidence column lists **planned** artefacts; none exist yet apart from these docs.
+Status 2026-12-22: every artefact below exists except the video.
 
 | # | Dimension (brief wording) | Evidence in the repo that addresses it |
 |---|---|---|

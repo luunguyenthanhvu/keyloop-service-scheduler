@@ -421,7 +421,11 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** rendering on GitHub; `docker compose run --rm test` (run with a local JDK 21 instead). If the read-back itself fails, the client still gets 500 although the booking is stored; sending the request again returns 409 with its id (OQ-20).
 
-**What I changed/rejected:** _to be filled by the tech lead_
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Had the Codex review comment on PR #15 assessed and fixed instead of dismissed: the read-back moved out of the retry, so a failure after the commit can no longer repeat the insert or answer 409 for a stored booking.
+- Did not accept a scheduler that refused 7 or 8 of 10 simultaneous requests while technicians and bays were free: approved D3-4 (first choice lowest id, replacement a random free id, at most 10 attempts) on the measured confirmation rates.
+- Accepted the race test with 6 requests, with the remaining limit (1 refusal in 300 repeats of 10 requests) written into OQ-17 instead of hidden.
+- Asked the AI to commit and push to `feat/p3-concurrency` (P-10 exception: GitHub is blocked on my work computer).
 
 **Decisions made:** tech lead approved D3-4 (random replacement, at most 10 attempts).
 
@@ -497,7 +501,12 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** `docker compose run --rm test` (the Docker Hub 429 is gone for the JDK image, but inside the build container Maven cannot reach repo.maven.apache.org through this session's proxy; making it work would need proxy/CA changes to the Dockerfile that do not belong in the repo, so the tech lead runs it); `docker compose up --build` (JRE image still 429); diagram rendering on GitHub.
 
-**What I changed/rejected:** _to be filled by the tech lead_
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Required test evidence for the PR (item 1) and asked why the existing `cancelledAt` was changed (item 2).
+- Rejected `SlotFinder` mixing database reads with computation, and the edits to Phase 3 code without a clear reason: all reads of the scheduling flows go through `SchedulingDataLoader`, `SlotFinder` only computes (R4-1).
+- Kept `cancelledAt: null` with the key present while an appointment is confirmed, for a stable response shape (R4-2).
+- Rejected `List<?>` in `BusinessException`: a real DTO, `StartTimeResponse` in `common/web/dto`, guarded by a new ArchUnit rule, because a future UI needs a typed contract (R4-3).
+- Asked for API-level tests of the two new endpoints for the cases that only unit tests covered (today before now, DST fall-back, cancel after the start, statement counts).
 
 **Decisions made:** R4-1 (loader), R4-2 (`cancelledAt` null), R4-3 (shared DTO + ArchUnit rule).
 
@@ -524,7 +533,10 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** `docker compose run --rm test` (the tech lead merges without it, by his decision); diagram rendering on GitHub.
 
-**What I changed/rejected:** _to be filled by the tech lead_
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Asked for Lombok `@RequiredArgsConstructor` instead of the long hand-written constructors (R4-4); accepted the transaction templates as `@Qualifier` beans in `TransactionConfig` with unchanged settings.
+- Accepted the `COPY lombok.config` line in the Dockerfile, found by the AI's build-context check (without it the image would not start).
+- Merged PR #16 without running `docker compose run --rm test` myself (no machine available), on the AI's `./mvnw verify` evidence; the plain Docker Compose run was verified later, in Phase 6.
 
 **Decisions made:** R4-4 (Lombok `@RequiredArgsConstructor` on Spring beans, transaction templates as beans).
 
@@ -636,7 +648,10 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** T6.3 not started (cut pending the tech lead's answer), so mutation 4 (logging setting vs a real duplicate VIN) and the customer/vehicle demo were not run; plain `docker compose run --rm test` without the `docs/api` mount (fails `committedSpecIsCurrent`, see Issues); diagram rendering on GitHub; a shift edited between pre-check and insert (documented gap, D6-3); the documented F1.2a-to-pre-check window (OQ-20 fallback) is not forced by a test.
 
-**What I changed/rejected:** (left for the tech lead)
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Gave "go" on the checklist with two blocking items: (1) V3 with a nullable `appointment_id` and the key row as the first write of the attempt transaction, no `nextval` pre-reservation (D6-4), plus a forced race in which the first request rolls back while a second one waits on the key; (2) the logging setting `org.hibernate.orm.jdbc.error=ERROR` (withdrawn in the next entry).
+- Adjustments: no refactor of `ExclusionViolationClassifier` (the key conflict stays a separate class); no shift query when a listing day or a suggestion walk has no candidate (D6-2); a `down -v` note for databases that already ran the demo seed.
+- Approved D6-1..D6-6 and D6-9. The two deviations the AI reported (key-format check in the controller, compose mount for `docs/api`) were decided in the review round (next entry), not accepted silently.
 
 **Decisions made:** D6-1..D6-6, D6-9, review items 1-6 (tech lead, 2026-12-22).
 
@@ -663,6 +678,72 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 
 **Not verified:** diagram rendering on GitHub; a shift edited between pre-check and insert (documented gap, D6-3); the regenerate command on Linux/macOS shells (run on Windows Git Bash only).
 
-**What I changed/rejected:** (left for the tech lead)
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Cut T6.3 (create customer and vehicle) for time, and withdrew the logging setting: nothing could produce a duplicate VIN, so it had no test. Both moved to future extensions; mutation 4 void.
+- Approved the key-format check in the controller with a fixed reason constant (D6-10), and kept the "Malformed request body" detail documented instead of changing the template.
+- Approved the read-only `docs/api` mount instead of a Dockerfile change (D6-11), and required a plain `docker compose run --rm test` to be green before Docker Compose counted as verified.
+- Did not leave the F1.2a-to-pre-check window as a documented gap: required the second key lookup before a 409 with a unit test (D6-12).
+- Asked the AI to commit, push and open PR #18 under my git identity, without AI attribution (P-10 exception).
 
 **Decisions made:** T6.3 cut, D6-9 withdrawn, D6-10, D6-11, D6-12 (tech lead, 2026-12-22).
+
+## 2026-12-22: Submission check and presentation kit (after PR #18)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** after the Phase 6 commit and PR #18 (previous entry): run the project, check it against the recruiter's email and the brief's deliverables, and help prepare the video and the talking points on the solution and the design.
+
+**AI produced:**
+- A gap list: code, tests, OpenAPI, cURL examples and the public repository were done; the System Design Document, the README (with the AI Collaboration Narrative) and the video were missing; PR #18 not merged.
+- A private claude.ai page "Keyloop submission kit" (outside the repository): deliverables checklist, a 9-minute video script (what to show and what to say for each part, AI story 1:30), 8 rehearsed demo steps, design talking points, a technology table, likely interview questions and two email drafts (confirm the process now; submit later). Personal facts (name, years of experience, stack) left as blanks for the tech lead.
+
+**AI's own verification:**
+- Ran the demo sequence of the script on a fresh demo database: EV listing 08:00-11:30 (15 starts); book vehicle 2 EV 10:00 -> 201; vehicle 3 same slot -> 409 `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, suggestions Tue 11:30, Wed 08:00, Wed 08:15; vehicle 3 at 13:00 -> 409, suggestions Wed 08:00, 08:15, 08:30; listing afterwards 08:00, 08:15, 08:30, 11:30; same Idempotency-Key twice -> 201 then 201 `Idempotent-Replayed: true`; cancel twice -> 200 then 409; metrics confirmed 2, not_bookable 2, replayed 1. The database was reset with `docker compose down -v` after each rehearsal.
+- Checked the script's claims against the repository before publishing; two were wrong and were replaced: "DST days have 92 or 100 slots" (the tests assert something else: the skipped hour is not listed and the repeated hour is listed twice) and "row locks prevent deadlocks" (they make racers queue; a deadlock is still retried).
+
+**Issues / surprises:** the first rehearsal's response parser failed on the two 409 bodies (a bug in the rehearsal script, not in the app); re-run on a fresh database.
+
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Asked for the project to be checked against the recruiter's email and the brief before anything new was written; took the gap list (design document, README with the narrative, video) as the scope of Phase 7.
+- Personal facts in the video script and the emails stay mine to fill (left blank by the AI).
+
+**Decisions made:** none.
+
+---
+
+## 2026-12-22: Phase 7 documentation, manual testing, clean-clone check (issue #10)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5. Branch `docs/p7-submission` (name from issue #10), created locally from `feat/p6-nice-to-have` (`9028fba`) while PR #18 was open; after PR #18 was merged it was fast-forwarded to `main` (`c2e46e3`, same tree). Committed, pushed and opened as a PR against `main` by the AI at the tech lead's request (P-10 exception, under the lead's git identity).
+
+**Delegated:** start Phase 7 (T7.1-T7.4) and help with the AI Collaboration Narrative. During the session: move the manual testing to Postman or Swagger, keep Swagger running with demo data, and explain how to test.
+
+**AI produced:**
+- `docs/system-design.md` (T7.1): summary, scope, architecture diagram (Mermaid flowchart) and component roles, data model and the constraints that carry the design, data flow (simplified F1 sequence and the other flows), the concurrency argument with its evidence, technology choices, observability (tracing described, not built, as decided in OQ-24), assumed scale and failure handling, assumptions table (15 rows with OQ/G ids), trade-offs, future extensions, and "How GenAI was used in the design phase" written from this log.
+- `README.md` (T7.2): run, try, test, build, API at a glance, how it works, layout, test overview, assumptions, documentation map, and the **AI Collaboration Narrative, drafted by the AI from this log at the tech lead's request** (plan T7.2 said "written by the tech lead"). It ends with a line saying so; the tech lead reviews and edits it.
+- `docs/manual-testing.md` and `docs/postman/keyloop-service-scheduler.postman_collection.json` (new, at the tech lead's request): a 17-step Swagger UI walkthrough with the bodies to paste; a Postman collection of 40 requests in 13 folders with 110 assertions. The collection computes the next Tuesday (or takes `dayOverride`), captures ids from responses, uses a new Idempotency-Key per run, and cancels what it booked in a cleanup folder, so it can be run again without resetting the database. The generator script stays outside the repository; the JSON is the artefact.
+- `docs/requirements.md` section 3 ticked with links (narrative and video left open), section 4 status line; Phase 7 state in `CLAUDE.md` and `docs/plan.md`; this entry and the one above.
+- Second request of the session, Swagger prefill (D7-1): `booking/web/TryItOutExamples`, a springdoc `OpenApiCustomizer` that gives Swagger UI's "Try it out" a bookable body (vehicle 1, oil change, London, the next Tuesday at 09:00 London time, from the injected `Clock`) and examples for the availability parameters (dealership 1, service type 1, that day) and the appointment ids (1); no example for `Idempotency-Key` or `vehicleId`, which Swagger would send on every Execute. No controller changed. `TryItOutExamplesTest` (6). `docs/api/openapi.yaml` regenerated (examples only; the test clock gives 2027-01-05). c4-3, `manual-testing.md`, `CLAUDE.md` (D7-1).
+- The open "What I changed/rejected" sections of seven entries, filled at the tech lead's request from the recorded decisions.
+
+**AI's own verification:**
+- T7.4, clean clone from GitHub (`feat/p6-nice-to-have` at `9028fba`, into `target/p7-clean-clone`): `docker compose run --rm --build test`: surefire `Tests run: 246, Failures: 0, Errors: 0, Skipped: 0`, failsafe `Tests run: 194, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS. `docker compose up --build -d` from the clone: health UP; Postman (Newman) 40 requests, 110 assertions, 0 failed; the README quick start booked with 201. Then the clone was stopped with `down -v` and the main app restarted on a fresh database.
+- README "Try it" block extracted from the file and run as written on a fresh database: 201, `Location: .../appointments/1`, GET 200.
+- Swagger walkthrough: the 17 steps sent as the same HTTP requests, in order, on a fresh database; every status, code, reason, suggestion and id equals the guide (for example step 7: 409 `NO_QUALIFIED_TECHNICIAN_AVAILABLE`, suggestions 12-29 11:30, 12-30 08:00, 12-30 08:15; step 12: 201 `Idempotent-Replayed: true`, same `Location`).
+- Postman via Newman (`postman/newman:6-alpine`): fresh database 40/40 requests, 110/110 assertions; run again twice without a reset: 110/110 each time.
+- Facts in the design document and the narrative checked against this log, the code and the tests; corrected before the hand-over: the pile-up numbers (23 deadlocks and 23.6 s without row locks, about 0.65 s with them), the listing cost (exactly 4 more statements for an open day than a closed one, shifts included), the OQ-17 review point, the number of implementation choices changed (7 of 10), the lowest-id example, and claims the log does not support (a "not verified" list in every PR; a checklist before every phase).
+- 75 relative links and anchors in the four changed documents resolve; the two new Mermaid diagrams parse (same parser as Phase 6).
+- D7-1: the first version called `clock.withZone(...)`, which the test clock refuses on purpose ("the application reads instants only"), so `OpenApiSpecIT` failed 8/8 in the regenerate run; changed to `LocalDate.ofInstant(clock.instant(), ...)`. Then: regenerate command from the `OpenApiSpecIT` javadoc 8/8, BUILD SUCCESS; `TryItOutExamplesTest` 6/6, `ArchitectureTest` 5/5, `OpenApiSpecIT` 8/8 against the regenerated file. Full `docker compose run --rm test` with D7-1: surefire `Tests run: 252, Failures: 0, Errors: 0, Skipped: 0` (246 + 6 new), failsafe `Tests run: 194, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS; README and requirements counts updated to 446. App rebuilt (`down -v`, `up --build`): `/v3/api-docs` carries the body example `2026-12-29T09:00:00Z` and the availability date `2026-12-29`; posting that example returns 201, the prefilled listing 200; database reset afterwards.
+
+**Issues / surprises:**
+- The first Newman run failed 1 of 110 assertions: the health body also holds `groups` (liveness, readiness), so my assertion `{status: 'UP'}` was wrong. Changed to "status UP, no `components`"; the app was right.
+- `HELP.md` (Spring Initializr leftover) says "No Docker Compose services found. As of now, the application won't start!". The AI recommended deleting it because a reviewer would see it; that was wrong: `.gitignore` (line 1) ignores it, it was never committed, and the clean clone from GitHub does not have it. At the tech lead's request only the local copy was deleted.
+- Swagger UI prefilled the booking body from the schema (ids 0, the current time), which the API refuses. First answer: the guide gives the bodies to paste. The tech lead then asked for a prefilled body: done with D7-1 (above), as a customizer, so no Phase 2-5 controller changed.
+- ai-log pass (T7.3): "What I changed/rejected" was open in five entries (Phase 3 review fixes, Phase 4 review round, Phase 4 Lombok constructors, both Phase 6 entries) and in the two entries of this session; filled at the tech lead's request. Still for the tech lead: the first entry (2026-12-20) lists P-1, P-2, P-5 and P-6 under "What I changed/rejected", which were decided on 2026-12-21 in the third entry; the Phase 3 review-fixes entry names the model "Claude Opus 5.6". Not changed: these are the tech lead's text.
+
+**Not verified:** rendering of the new Mermaid diagrams on GitHub; the host-JDK commands in the README (`./mvnw verify`, `./mvnw -B package`; the host JDK is 17, P-7 makes Docker the supported path); importing the collection into the Postman desktop app (Newman uses the same runtime); the README date one-liner on macOS (BSD `date`).
+
+**What I changed/rejected:** (filled by the AI at the tech lead's request on 2026-12-22, from the decisions recorded in this entry, in `CLAUDE.md` and in the tech lead's review messages)
+- Started Phase 7 before PR #18 was merged; the branch is stacked on Phase 6.
+- Asked the AI to draft the AI Collaboration Narrative from this log, although the plan said I write it; the draft says so in its last line, and I review and edit it before submission.
+- Asked for manual testing in Postman or Swagger UI, with Swagger running on the demo data, and for Swagger to prefill the booking body. The AI computes the example from the clock (D7-1) instead of a fixed date, which would go stale; this choice is for my review.
+- Asked the AI to fill the open "What I changed/rejected" sections from the recorded decisions (this pass).
+
+**Decisions made:** D7-1 (Swagger "Try it out" examples from the clock), at the tech lead's request; the clock-based form is the AI's choice, for review. The tech lead asked the AI to draft the AI Collaboration Narrative (T7.2 wording) and to add the Postman collection and the Swagger guide.
