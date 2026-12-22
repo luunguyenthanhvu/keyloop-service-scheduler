@@ -18,6 +18,12 @@ public class RecordingAttemptListener implements BookingAttemptListener {
     void run(int attempt, long technicianId, long bayId) throws Exception;
   }
 
+  /** Runs inside an attempt's write transaction, right after its Idempotency-Key row was inserted (T6.2). */
+  @FunctionalInterface
+  public interface AfterKeyInsertHook {
+    void run(int attempt) throws Exception;
+  }
+
   public record Attempt(int attempt, long technicianId, long bayId) {
   }
 
@@ -28,9 +34,15 @@ public class RecordingAttemptListener implements BookingAttemptListener {
   private final List<Clash> clashes = new CopyOnWriteArrayList<>();
   private volatile BeforeInsertHook hook = (attempt, technicianId, bayId) -> { };
   private volatile long cancelDelayMillis;
+  private volatile AfterKeyInsertHook afterKeyInsert = attempt -> { };
 
   public void beforeInsertDo(BeforeInsertHook hook) {
     this.hook = hook;
+  }
+
+  /** T6.2: runs while the attempt holds its uncommitted Idempotency-Key row (forced same-key races). */
+  public void afterIdempotencyKeyInsertDo(AfterKeyInsertHook hook) {
+    this.afterKeyInsert = hook;
   }
 
   /**
@@ -46,6 +58,7 @@ public class RecordingAttemptListener implements BookingAttemptListener {
     clashes.clear();
     hook = (attempt, technicianId, bayId) -> { };
     cancelDelayMillis = 0;
+    afterKeyInsert = attempt -> { };
   }
 
   public List<Attempt> attempts() {
@@ -72,6 +85,18 @@ public class RecordingAttemptListener implements BookingAttemptListener {
   @Override
   public void onClash(int attempt, ResourceClash clash) {
     clashes.add(new Clash(attempt, clash));
+  }
+
+  @Override
+  public void afterIdempotencyKeyInsert(int attempt) {
+    try {
+      afterKeyInsert.run(attempt);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    } catch (Exception e) {
+      throw new IllegalStateException("afterIdempotencyKeyInsert hook failed", e);
+    }
   }
 
   @Override

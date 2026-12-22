@@ -607,3 +607,62 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Approved: count the conflict at classification (D5-10) and the 503 `SERVICE_UNAVAILABLE` mapping in the one handler with a new error code (D5-11), in one commit on PR #17.
 
 **Decisions made:** D5-10, D5-11 (tech lead, 2026-12-22).
+
+## 2026-12-22: Phase 6 nice-to-haves: technician shifts (T6.1) and Idempotency-Key (T6.2) (issue #9)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5. Branch `feat/p6-nice-to-have` from `origin/main` (`85075f4`). Not committed or pushed (P-10).
+
+**Delegated:** Phase 6 brief (issue #9): checklist first, then T6.1 shifts (OQ-11), T6.2 Idempotency-Key (OQ-18), T6.3 create customer/vehicle (OQ-13), in that order; cut order T6.3, T6.2, T6.1, and tell the lead before cutting. The tech lead's review of the checklist gave "go" with two blocking items (V3 with a nullable `appointment_id` and the key row first in the attempt transaction, plus a forced race with a rollback while a second request waits; logging `org.hibernate.orm.jdbc.error=ERROR`) and adjustments (no refactor of `ExclusionViolationClassifier`, no shift query without candidates, `down -v` note).
+
+**AI produced:**
+- T6.1: V2 `technician_shift` (EXCLUDE no overlap, grid/order/day CHECKs), seed V101 (Alice Mon-Fri 08:00-13:00), `TechnicianShift` + repository projection, `SchedulingDataLoader.shifts`, `TechnicianShifts` (one predicate for F1.6, F1.8c, F4, F5), `SlotFinder.free(candidates, load, shifts)`.
+- T6.2: V3 `idempotency_key`, `IdempotencyKey` (`Persistable`, so the key is persisted, not merged), `RequestHash`, `BookingResult`, `IdempotencyKeyConflict` (23505 on `idempotency_key_pk`, separate from the exclusion classifier), `BookingService.book(request, key)` (F1.2a lookup, key FIRST in the attempt, F1.8g replay/422), `IdempotencyKeyHeader` (format check, 400), `Idempotent-Replayed`, OpenAPI header and parameter docs, `IDEMPOTENCY_KEY_REUSED`, `booking.outcome{result=replayed}`, seam `afterIdempotencyKeyInsert`.
+- Logging: `logging.level.org.hibernate.orm.jdbc.error=ERROR` with the reason, side effect and the PostgreSQL-log gap in `application.properties`.
+- Tests: `TechnicianShiftsTest` (12), `ShiftApiIT` (11: refusal, listing, suggestions, T4.3 over 96 quarter hours, F1.8c with shifts, query counts), `IdempotencyApiIT` (12), `IdempotencyConcurrencyIT` (5, incl. the lead's rollback-while-waiting race), `SchemaConstraintsTest.Shifts`, `DemoSeedTest.demoShift`. Changed on purpose: `AvailabilityApiIT` (open minus closed day = 4 queries, was 3), `BookingMetricsIT.tagValuesAreBounded` (`replayed` allowed, and the test makes one replay itself), `ErrorCodeTest` (new code), `DemoSeedTest` (Flyway versions), `BookingServiceTest` (constructor), fixtures.
+- Docs: data-model ERD + constraints, c4-3, f1 (F1.2a, key write, F1.8g, shift filter), f4/f5 (shift query and counts), `openapi.yaml` regenerated, `curl-examples.md` (shift refusal, EV listing, replay, 422, 400, replay after cancel; two existing 409 examples changed because of Alice's shift), CLAUDE.md state + D6-1..D6-6, D6-9, D5-4 change, OQ-11/OQ-18 status, plan section 7, `application-demo.properties` and `compose.yaml` reset note.
+
+**AI's own verification:**
+- `docker compose run --rm -v "<repo>/docs/api:/workspace/docs/api:ro" test` (`./mvnw verify`): surefire `Tests run: 242, Failures: 0`, failsafe `Tests run: 194, Failures: 0`, BUILD SUCCESS. The mount is needed because `.dockerignore` excludes `docs` (see Issues).
+- Race classes 3 runs in a row in the test container (`BookingConcurrencyIT` 7, `IdempotencyConcurrencyIT` 5, `CancelConcurrencyIT` 1): 13/13 each run.
+- Mutations (src mounted into the test container, each file restored and compared byte for byte): M1 shift filter removed from `SlotFinder` -> `ShiftApiIT.listedIffBookable` (T4.3 with shifts) and 3 more fail; M2 hash comparison removed -> `IdempotencyApiIT.sameKeyDifferentBody` 201 instead of 422 (+ the metrics test); M3 `idempotency_key_pk` removed from V3 -> all 5 `IdempotencyConcurrencyIT` tests fail (`sameKeySameBody` [201, 409], `sameKeyDifferentBodies` [201, 500]).
+- Demo from `docker compose down -v` + `up`: Flyway applied 5 migrations; every cURL example run in order on the fresh seed, statuses as documented, responses pasted; a script compared every documented body with the run (volatile fields ignored). App log: no seed VIN, name or email; no Hibernate SQL error lines; replay line `Booking replayed appointmentId=4 idempotencyKey=demo-vios-oil-1`.
+- All 8 Mermaid diagrams in `docs/architecture` parse with the `mermaid` npm package (a broken diagram is rejected by the same check).
+
+**Issues / surprises:**
+- Docker was off at the start; the first image build failed twice on network drops while Maven downloaded (`Premature end of Content-Length`, `SSL peer shut down`); a retry passed. No Dockerfile change.
+- `OpenApiSpecIT.committedSpecIsCurrent` cannot pass in a plain `docker compose run --rm test`: `.dockerignore` excludes `docs`, so the file is missing in the image. Pre-existing since Phase 5 (Phase 5 ran on a host JDK). Proposed fix for the tech lead: mount `./docs/api:/workspace/docs/api:ro` in the compose `test` service.
+- `OpenApiSpecIT.problemValuesMatchErrorCode` caught that `ApiProblem` lacked `IDEMPOTENCY_KEY_REUSED`; fixed.
+- Deviation from the D6-4 text, for approval: the key format is checked in `IdempotencyKeyHeader` (controller), not with `@Pattern` on the header, because a constraint on a handler parameter switches Spring MVC to method validation and changes how the body's `@Valid` errors are reported. The 400 detail reads "Malformed request body: header Idempotency-Key ..." (the `INVALID_REQUEST` template says "body").
+- Alice's demo shift changes the suggestions of two existing cURL 409 examples (11:45/12:00 no longer fit before 13:00); intended (S7), docs updated.
+
+**Not verified:** T6.3 not started (cut pending the tech lead's answer), so mutation 4 (logging setting vs a real duplicate VIN) and the customer/vehicle demo were not run; plain `docker compose run --rm test` without the `docs/api` mount (fails `committedSpecIsCurrent`, see Issues); diagram rendering on GitHub; a shift edited between pre-check and insert (documented gap, D6-3); the documented F1.2a-to-pre-check window (OQ-20 fallback) is not forced by a test.
+
+**What I changed/rejected:** (left for the tech lead)
+
+**Decisions made:** D6-1..D6-6, D6-9, review items 1-6 (tech lead, 2026-12-22).
+
+## 2026-12-22: Phase 6 review round: T6.3 cut, logging setting withdrawn, compose test mount, second key lookup
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5. Branch `feat/p6-nice-to-have`, same working tree as the entry above. After this round the whole Phase 6 tree was committed, pushed and opened as a PR against `main` by the AI at the tech lead's request (P-10 exception, under the lead's git identity).
+
+**Delegated:** the tech lead's four decisions on the Phase 6 hand-over: (1) cut T6.3 and remove `logging.level.org.hibernate.orm.jdbc.error=ERROR` (no test without a duplicate-VIN path; both to future extensions; mutation 4 void); (2) keep the key-format check in the controller, document the "Malformed request body" detail; (3) mount `docs/api` read-only in the compose `test` service, no Dockerfile change, check the regenerate command in `OpenApiSpecIT`'s javadoc, run both commands, call Docker Compose verified only after a plain `docker compose run --rm test`; (4) close the F1.2a-to-pre-check window with a second key lookup before a 409, plus a `BookingServiceTest` case.
+
+**AI produced:**
+- (1) Setting removed (`application.properties` equals HEAD again); future extensions in `docs/assumptions.md` (create endpoints with the D6-7/D6-8 design, VIN-in-log fix, key TTL / stored body, absences, buffer); OQ-13 status, plan T6.x status, CLAUDE.md D6-7/D6-8 not built, D6-9 withdrawn.
+- (2) D6-10: javadoc on `ErrorCode.REASON_INVALID_IDEMPOTENCY_KEY` and `IdempotencyKeyHeader`, note in `curl-examples.md`.
+- (3) D6-11: `compose.yaml` `test` service mounts `./docs/api:/workspace/docs/api:ro`; c4-2 note. Finding: an extra `-v` on the same target (also with `:rw`) does not override the service's read-only mount, so the old regenerate command could no longer write; the javadoc command now copies the project to `/tmp/ws`, writes there and copies the file out through a second mount. It also replaces `-Dsurefire.skip=true`, which is not a surefire property (that run had executed all 242 unit tests), with `-Dtest=none -Dsurefire.failIfNoSpecifiedTests=false`.
+- (4) D6-12: `BookingService.bookWithSuggestions` reads the key once more before a NOT_BOOKABLE leaves the service (F5.2a: same hash -> replay, different -> 422, none -> 409; before the suggestions are computed). `BookingServiceTest.KeyRecheck` (4 cases: second lookup replays, different hash 422, both empty 409, no key no lookup). Javadoc, f1 note, f5 diagram step, OQ-18 note.
+
+**AI's own verification:**
+- Regenerate command exactly as in the javadoc (Git Bash needs `MSYS_NO_PATHCONV=1`): only `OpenApiSpecIT` ran (8/8), BUILD SUCCESS, `openapi.yaml` rewritten with identical content (md5 unchanged).
+- Plain `docker compose run --rm test` (no extra `-v`) on the final tree, image rebuilt: surefire `Tests run: 246, Failures: 0`, failsafe `Tests run: 194, Failures: 0`, BUILD SUCCESS. Docker Compose test verification: done.
+- Race classes 3 runs in a row on the final image: 13/13 each run.
+- Mutation 5 (second lookup removed): `secondLookupReplays` gets the 409 `VEHICLE_ALREADY_BOOKED`, `secondLookupDifferentHash` and `stillNoKeyRefuses` fail too; file restored byte for byte.
+- Demo on the final tree: `docker compose down -v`, `docker compose up --build`, 5 migrations, every cURL example run in order; all documented responses equal the run (volatile fields ignored); app log has no seed VIN, name or email. Database reset again afterwards.
+- All 8 Mermaid diagrams parse.
+
+**Issues / surprises:** the read-only service mount cannot be overridden per run (above). `application.properties` showed as modified after the revert only because of line endings; content checked equal to HEAD (md5 without CR), then checked out from HEAD.
+
+**Not verified:** diagram rendering on GitHub; a shift edited between pre-check and insert (documented gap, D6-3); the regenerate command on Linux/macOS shells (run on Windows Git Bash only).
+
+**What I changed/rejected:** (left for the tech lead)
+
+**Decisions made:** T6.3 cut, D6-9 withdrawn, D6-10, D6-11, D6-12 (tech lead, 2026-12-22).

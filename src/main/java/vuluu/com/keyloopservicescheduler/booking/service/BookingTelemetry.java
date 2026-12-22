@@ -38,11 +38,14 @@ public class BookingTelemetry {
   private static final Logger log = LoggerFactory.getLogger(BookingTelemetry.class);
 
   /**
-   * Counter, one increment per {@link BookingService#book} call (D5-4). {@code result}: confirmed, not_bookable,
-   * rejected, error. {@code reason}: {@code none} (confirmed); the 409 reasons joined with {@code +} in the fixed
-   * {@link AvailabilityResult#reasons()} order (not_bookable, 8 values); the error code (rejected: NOT_FOUND,
-   * START_TIME_NOT_ON_GRID, START_TIME_IN_PAST, START_TIME_BEYOND_HORIZON, OUTSIDE_OPENING_HOURS); INTERNAL_ERROR or
-   * SERVICE_UNAVAILABLE (error, from {@link ErrorCode#forUnexpected}, the same rule as the HTTP status, D5-11).
+   * Counter, one increment per {@link BookingService#book} call (D5-4). {@code result}: confirmed, replayed (Phase 6,
+   * D6-6), not_bookable, rejected, error. {@code reason}: {@code none} (confirmed, replayed); the 409 reasons joined
+   * with {@code +} in the fixed {@link AvailabilityResult#reasons()} order (not_bookable, 8 values); the error code
+   * (rejected: NOT_FOUND, START_TIME_NOT_ON_GRID, START_TIME_IN_PAST, START_TIME_BEYOND_HORIZON, OUTSIDE_OPENING_HOURS,
+   * IDEMPOTENCY_KEY_REUSED since Phase 6); INTERNAL_ERROR or SERVICE_UNAVAILABLE (error, from
+   * {@link ErrorCode#forUnexpected}, the same rule as the HTTP status, D5-11). A replay is never counted as a second
+   * {@code confirmed}. A malformed Idempotency-Key is refused by the controller (400) and, like Spring MVC's own 400s,
+   * never reaches {@code book()}.
    */
   public static final String OUTCOME = "booking.outcome";
   /** Timer around the whole {@link BookingService#book} call, 409 suggestions included; tag {@code result} (D5-5). */
@@ -82,6 +85,18 @@ public class BookingTelemetry {
       fields.put("bayId", bayId);
       fields.put("attempts", attempts);
       return new Outcome("confirmed", NONE, fields);
+    }
+
+    /**
+     * T6.2 (OQ-18, D6-6): a request answered with the appointment of an earlier request with the same
+     * Idempotency-Key. The key is logged: it is format-checked like X-Request-Id ({@code [A-Za-z0-9-]{1,64}}) and holds
+     * no personal data (tech lead approved, 2026-12-22).
+     */
+    public static Outcome replayed(long appointmentId, String idempotencyKey) {
+      Map<String, Object> fields = new LinkedHashMap<>();
+      fields.put("appointmentId", appointmentId);
+      fields.put("idempotencyKey", idempotencyKey);
+      return new Outcome("replayed", NONE, fields);
     }
 
     public static Outcome notBookable(List<ErrorCode> reasons, Long conflictingAppointmentId) {

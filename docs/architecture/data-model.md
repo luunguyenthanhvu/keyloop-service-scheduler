@@ -1,8 +1,8 @@
 # Data model
 
-Source of truth: [`V1__schema.sql`](../../src/main/resources/db/migration/V1__schema.sql). This diagram must change in the same PR as any migration that changes tables, keys or constraints.
+Source of truth: [`V1__schema.sql`](../../src/main/resources/db/migration/V1__schema.sql), [`V2__technician_shift.sql`](../../src/main/resources/db/migration/V2__technician_shift.sql) and [`V3__idempotency_key.sql`](../../src/main/resources/db/migration/V3__idempotency_key.sql) (Phase 6). This diagram must change in the same PR as any migration that changes tables, keys or constraints.
 
-Demo data (`db/seed/V100__demo_data.sql`) is loaded only with the `demo` profile (OQ-15) and is not part of the schema.
+Demo data (`db/seed/V100__demo_data.sql`, `db/seed/V101__demo_shifts.sql`) is loaded only with the `demo` profile (OQ-15) and is not part of the schema. A database that already ran V100 sees a later V2/V3 as pending below its current version and fails Flyway validation (`outOfOrder` stays off): reset it with `docker compose down -v` (plan section 7).
 
 ```mermaid
 erDiagram
@@ -13,6 +13,8 @@ erDiagram
     dealership ||--o{ service_bay : owns
     dealership ||--o{ technician : employs
     technician ||--o{ technician_skill : has
+    technician ||--o{ technician_shift : "works during"
+    appointment |o--o| idempotency_key : "is recorded by"
     skill ||--o{ technician_skill : "is held by"
     customer ||--o{ vehicle : owns
     dealership ||--o{ appointment : hosts
@@ -67,6 +69,19 @@ erDiagram
         bigint technician_id PK, FK
         bigint skill_id PK, FK
     }
+    technician_shift {
+        bigint id PK
+        bigint technician_id FK
+        smallint day_of_week "1=Mon..7=Sun"
+        time starts "local time"
+        time ends "local time"
+    }
+    idempotency_key {
+        varchar key PK "A-Za-z0-9 and -, 1..64"
+        char request_hash "SHA-256 hex, canonical request"
+        bigint appointment_id FK "NULL only inside the attempt tx"
+        timestamptz created_at
+    }
     customer {
         bigint id PK
         varchar full_name
@@ -119,6 +134,10 @@ The "Tested" column names the constraints covered by `SchemaConstraintsTest`, wh
 | `service_type_bay_type_valid`, `service_bay_type_valid` | service_type, service_bay | bay type in `GENERAL`, `EV`, `ALIGNMENT` | Bay types that can never match | OQ-10 | no |
 | `vehicle_vin_format`, `vehicle_vin_unique` | vehicle | 17 characters `[A-HJ-NPR-Z0-9]`, unique | Invalid or duplicate VIN | OQ-13 | partly: vehicle_vin_format |
 | `skill_code_unique`, `service_type_code_unique`, `service_bay_name_unique` | several | unique business keys | Duplicate reference data | OQ-9 | no |
+| `technician_shift_no_overlap` | technician_shift | EXCLUDE: same technician and day, overlapping `tsrange` on a fixed date; touching shifts allowed | Ambiguous working time | OQ-11, D6-1 | yes |
+| `technician_shift_on_grid`, `technician_shift_order_valid`, `technician_shift_day_valid` | technician_shift | times on the 15-minute grid; `ends > starts` (never crosses midnight); day 1..7 | Shifts that do not fit the grid; invalid days | OQ-11, OQ-5 | yes |
+| `idempotency_key_pk` | idempotency_key | primary key on `key`; read by name: 23505 -> replay or 422 | Two appointments for one client intent (retry, double click) | OQ-18, D6-6 | yes (IdempotencyConcurrencyIT) |
+| `idempotency_key_format` | idempotency_key | `key ~ '^[A-Za-z0-9-]{1,64}$'` | Keys the API would refuse | OQ-18, D6-4 | no (the API refuses them first, IdempotencyApiIT) |
 
 ## Rules the database does not enforce
 
@@ -129,3 +148,5 @@ The application checks these (Phase 2: `booking/service/BookingRules`, `Availabi
 - `customer_id` is the vehicle's owner at booking time (OQ-14).
 - `end_at` equals `start_at` plus the resolved duration (OQ-4).
 - `time_zone` is a valid IANA zone (OQ-1).
+- The appointment fits inside one shift of its technician, when that technician has shift rows (OQ-11, D6-1..D6-3, Phase 6: `TechnicianShifts`). No constraint can tie an appointment to a shift; a shift edited between the pre-check and the insert can let one off-shift booking through (accepted: shifts change rarely, and the exclusion constraints still prevent double booking).
+- A committed `idempotency_key` row always has `appointment_id` (V3): the key, the appointment and the update are one insert-attempt transaction (D6-4). The column is nullable only because PostgreSQL cannot defer a NOT NULL check.

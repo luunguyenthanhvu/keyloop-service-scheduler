@@ -60,6 +60,11 @@ public enum ErrorCode {
       "The appointment (%s to %s %s) must fit inside one opening interval of the dealership"),
   /** OQ-19, T4.1: cancel when {@code now >= startAt} (injected Clock). Args: the appointment id, its UTC start. */
   APPOINTMENT_ALREADY_STARTED(Category.BUSINESS_RULE, "Appointment %d has already started (start %s)"),
+  /**
+   * OQ-18, T6.2, D6-5 (tech lead approved 2026-12-22): the Idempotency-Key was first used with a different request
+   * (canonical hash of the four fields). No args: neither the key nor the body is echoed.
+   */
+  IDEMPOTENCY_KEY_REUSED(Category.BUSINESS_RULE, "The Idempotency-Key was already used with a different request"),
 
   // ---- INTERNAL (500) -----------------------------------------------------------------------------------------
   /** Anything unexpected; the cause is logged, never returned. */
@@ -90,6 +95,15 @@ public enum ErrorCode {
 
   /** Reason used with {@link #INVALID_REQUEST} when there is no body (Spring's own text would leak internals). */
   public static final String REASON_MISSING_BODY = "request body is missing or unreadable";
+
+  /**
+   * Reason used with {@link #INVALID_REQUEST} for a malformed {@code Idempotency-Key} header (OQ-18, D6-4, D6-10): the
+   * same format as {@code X-Request-Id}. The value itself is never echoed. The detail therefore reads "Malformed request
+   * body: header Idempotency-Key ...": the INVALID_REQUEST template is unchanged on purpose (rewording it would change
+   * every existing 400 detail), accepted by the tech lead 2026-12-22.
+   */
+  public static final String REASON_INVALID_IDEMPOTENCY_KEY =
+      "header Idempotency-Key must be 1 to 64 characters, each a letter, a digit or '-'";
 
   /** The error groups. The HTTP status belongs to the group, not to each code. */
   public enum Category {

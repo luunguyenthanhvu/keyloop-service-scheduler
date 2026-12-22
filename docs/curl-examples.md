@@ -33,10 +33,12 @@ In winter London is on UTC, so `09:00:00Z` is 09:00 local time. In summer (BST) 
 | Service types | 1 OIL_CHANGE 60 min, 2 ANNUAL_SERVICE 120 min (150 in Ho Chi Minh), 3 EV_BATTERY_CHECK 90 min (EV bay, EV skill), 4 WHEEL_ALIGNMENT 60 min |
 | Technicians | London: 1 Alice (general + EV, the only EV technician), 2 Ben (general + alignment), 3 Carol (general); Ho Chi Minh: 4 An (all), 5 Hoa (general) |
 | Vehicles | 1 VW Golf, 2 Tesla Model 3 (same owner), 3 Range Rover, 4 Nissan Leaf, 5 Toyota Vios |
+| Shifts (`db/seed/V101__demo_shifts.sql`, Phase 6) | Alice (technician 1) works Mon-Fri 08:00-13:00; every other technician has no shift rows and works the opening hours |
 
 **What cURL cannot show.** These are covered by tests instead:
 - **Cancel after the start (422 `APPOINTMENT_ALREADY_STARTED`):** the server clock decides (OQ-19, injected `Clock`), and a booking must start in the future, so a client cannot create an appointment that has already started. Covered by `CancelApiIT` and `F3FlowIT`, which move a test clock.
 - **A lost race (`SLOT_TAKEN_CONCURRENTLY`, `booking_conflict_total`):** needs two inserts between the pre-check and the insert. Covered by `BookingConcurrencyIT`, `BookingMetricsIT` and `StructuredLoggingIT`, which force it through the test seam (P-3).
+- **Two requests with the same `Idempotency-Key` at the same time:** one books, the other waits on the key and then replays it (or gets 422 for a different body). Covered by `IdempotencyConcurrencyIT`, which forces the timing through the test seam (P-3).
 - **500 `INTERNAL_ERROR`:** no request causes one on purpose. Covered by `RequestIdApiIT` and `BookingMetricsIT`.
 - **503 `SERVICE_UNAVAILABLE` (with `Retry-After: 5`):** returned when the database cannot be reached, a transaction cannot start or a query times out (D5-11). Stopping the database during a demo would show it; it is covered by `RequestIdApiIT`, `ApiExceptionHandlerTest`, `ErrorCodeTest` and `BookingServiceTest`.
 - **A raw CR/LF inside `X-Request-Id`:** over HTTP a raw CR/LF ends the header line, so `-H $'X-Request-Id: abc\r\ninjected: 1'` arrives as two headers and the server only sees the valid id `abc` (tried in the run above). A newline can reach the id only in an encoded form, which the example below uses. The raw value is tested directly in `RequestIdFilterTest` and `RequestIdApiIT`.
@@ -426,7 +428,7 @@ Content-Type: application/json
 
 ## 409 with one reason and suggestedStartTimes (F5)
 
-First an EV battery check (type 3) for vehicle 2 at 10:00 takes Alice, London's only EV-qualified technician. A second EV check at the same time for vehicle 3 finds a free EV bay but no qualified technician. The 409 suggests the next three bookable starts.
+First an EV battery check (type 3) for vehicle 2 at 10:00 takes Alice, London's only EV-qualified technician. A second EV check at the same time for vehicle 3 finds a free EV bay but no qualified technician. The 409 suggests the next three bookable starts: 11:30 is the last EV start that ends inside Alice's shift (Mon-Fri 08:00-13:00, Phase 6), so the next two are on Wednesday.
 
 Setup: 201.
 
@@ -488,7 +490,7 @@ curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json'
 
 ```http
 HTTP/1.1 409
-X-Request-Id: 0101b79b-d9b8-424c-9f85-c68c1549cf9b
+X-Request-Id: 19cd8a9e-4372-4e76-ba29-40303df4883f
 Content-Type: application/problem+json
 
 {
@@ -507,19 +509,19 @@ Content-Type: application/problem+json
       "localEndTime": "2026-12-29T13:00:00Z"
     },
     {
-      "startTime": "2026-12-29T11:45:00Z",
-      "endTime": "2026-12-29T13:15:00Z",
-      "localStartTime": "2026-12-29T11:45:00Z",
-      "localEndTime": "2026-12-29T13:15:00Z"
+      "startTime": "2026-12-30T08:00:00Z",
+      "endTime": "2026-12-30T09:30:00Z",
+      "localStartTime": "2026-12-30T08:00:00Z",
+      "localEndTime": "2026-12-30T09:30:00Z"
     },
     {
-      "startTime": "2026-12-29T12:00:00Z",
-      "endTime": "2026-12-29T13:30:00Z",
-      "localStartTime": "2026-12-29T12:00:00Z",
-      "localEndTime": "2026-12-29T13:30:00Z"
+      "startTime": "2026-12-30T08:15:00Z",
+      "endTime": "2026-12-30T09:45:00Z",
+      "localStartTime": "2026-12-30T08:15:00Z",
+      "localEndTime": "2026-12-30T09:45:00Z"
     }
   ],
-  "requestId": "0101b79b-d9b8-424c-9f85-c68c1549cf9b"
+  "requestId": "19cd8a9e-4372-4e76-ba29-40303df4883f"
 }
 ```
 
@@ -534,7 +536,7 @@ curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json'
 
 ```http
 HTTP/1.1 409
-X-Request-Id: 11657013-e59e-4ab1-96c6-72bad2b769dc
+X-Request-Id: e055732b-361a-42c0-aef9-16d212c65b02
 Content-Type: application/problem+json
 
 {
@@ -555,19 +557,19 @@ Content-Type: application/problem+json
       "localEndTime": "2026-12-29T13:00:00Z"
     },
     {
-      "startTime": "2026-12-29T11:45:00Z",
-      "endTime": "2026-12-29T13:15:00Z",
-      "localStartTime": "2026-12-29T11:45:00Z",
-      "localEndTime": "2026-12-29T13:15:00Z"
+      "startTime": "2026-12-30T08:00:00Z",
+      "endTime": "2026-12-30T09:30:00Z",
+      "localStartTime": "2026-12-30T08:00:00Z",
+      "localEndTime": "2026-12-30T09:30:00Z"
     },
     {
-      "startTime": "2026-12-29T12:00:00Z",
-      "endTime": "2026-12-29T13:30:00Z",
-      "localStartTime": "2026-12-29T12:00:00Z",
-      "localEndTime": "2026-12-29T13:30:00Z"
+      "startTime": "2026-12-30T08:15:00Z",
+      "endTime": "2026-12-30T09:45:00Z",
+      "localStartTime": "2026-12-30T08:15:00Z",
+      "localEndTime": "2026-12-30T09:45:00Z"
     }
   ],
-  "requestId": "11657013-e59e-4ab1-96c6-72bad2b769dc"
+  "requestId": "e055732b-361a-42c0-aef9-16d212c65b02"
 }
 ```
 
@@ -1088,6 +1090,268 @@ Content-Type: application/problem+json
 }
 ```
 
+## Technician shifts (T6.1, OQ-11)
+
+Alice, London's only EV-qualified technician, works Mon-Fri 08:00-13:00 (seed V101). She has no appointment at 13:00, but a 90-minute EV battery check (type 3) at 13:00 would end after her shift, so it is refused with the usual reason, and the suggestions skip the afternoon.
+
+```bash
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' \
+  -d "{\"vehicleId\": 3, \"serviceTypeId\": 3, \"dealershipId\": 1, \"startTime\": \"${DAY}T13:00:00Z\"}"
+```
+
+```http
+HTTP/1.1 409
+X-Request-Id: 8509fc78-8969-418c-85d8-2180915dd0d4
+Content-Type: application/problem+json
+
+{
+  "detail": "The requested slot cannot be booked: [NO_QUALIFIED_TECHNICIAN_AVAILABLE]",
+  "status": 409,
+  "title": "Conflict",
+  "code": "NOT_BOOKABLE",
+  "reasons": [
+    "NO_QUALIFIED_TECHNICIAN_AVAILABLE"
+  ],
+  "suggestedStartTimes": [
+    {
+      "startTime": "2026-12-30T08:00:00Z",
+      "endTime": "2026-12-30T09:30:00Z",
+      "localStartTime": "2026-12-30T08:00:00Z",
+      "localEndTime": "2026-12-30T09:30:00Z"
+    },
+    {
+      "startTime": "2026-12-30T08:15:00Z",
+      "endTime": "2026-12-30T09:45:00Z",
+      "localStartTime": "2026-12-30T08:15:00Z",
+      "localEndTime": "2026-12-30T09:45:00Z"
+    },
+    {
+      "startTime": "2026-12-30T08:30:00Z",
+      "endTime": "2026-12-30T10:00:00Z",
+      "localStartTime": "2026-12-30T08:30:00Z",
+      "localEndTime": "2026-12-30T10:00:00Z"
+    }
+  ],
+  "requestId": "8509fc78-8969-418c-85d8-2180915dd0d4"
+}
+```
+
+The EV listing for the same day shows only starts that fit inside her shift and outside her 10:00-11:30 appointment (appointment 3, booked above).
+
+```bash
+curl -si "$BASE/api/v1/dealerships/1/availability?serviceTypeId=3&date=$DAY"
+```
+
+```http
+HTTP/1.1 200
+X-Request-Id: d402aeec-fb8e-4838-8069-cf10ed99d9c2
+Content-Type: application/json
+
+{
+  "dealershipId": 1,
+  "serviceTypeId": 3,
+  "vehicleId": null,
+  "date": "2026-12-29",
+  "timeZone": "Europe/London",
+  "durationMinutes": 90,
+  "startTimes": [
+    {
+      "startTime": "2026-12-29T08:00:00Z",
+      "endTime": "2026-12-29T09:30:00Z",
+      "localStartTime": "2026-12-29T08:00:00Z",
+      "localEndTime": "2026-12-29T09:30:00Z"
+    },
+    {
+      "startTime": "2026-12-29T08:15:00Z",
+      "endTime": "2026-12-29T09:45:00Z",
+      "localStartTime": "2026-12-29T08:15:00Z",
+      "localEndTime": "2026-12-29T09:45:00Z"
+    },
+    {
+      "startTime": "2026-12-29T08:30:00Z",
+      "endTime": "2026-12-29T10:00:00Z",
+      "localStartTime": "2026-12-29T08:30:00Z",
+      "localEndTime": "2026-12-29T10:00:00Z"
+    },
+    {
+      "startTime": "2026-12-29T11:30:00Z",
+      "endTime": "2026-12-29T13:00:00Z",
+      "localStartTime": "2026-12-29T11:30:00Z",
+      "localEndTime": "2026-12-29T13:00:00Z"
+    }
+  ]
+}
+```
+
+## Idempotency-Key (T6.2, OQ-18)
+
+An optional `Idempotency-Key` header (1 to 64 letters, digits or `-`) makes a retried booking safe. First request: an ordinary 201.
+
+```bash
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-vios-oil-1' \
+  -d "{\"vehicleId\": 5, \"serviceTypeId\": 1, \"dealershipId\": 1, \"startTime\": \"${DAY}T15:00:00Z\"}"
+```
+
+```http
+HTTP/1.1 201
+X-Request-Id: 61af08a5-5c46-49c0-84d9-48620a5b845f
+Location: http://localhost:8080/api/v1/appointments/4
+Content-Type: application/json
+
+{
+  "id": 4,
+  "status": "CONFIRMED",
+  "startTime": "2026-12-29T15:00:00Z",
+  "endTime": "2026-12-29T16:00:00Z",
+  "localStartTime": "2026-12-29T15:00:00",
+  "localEndTime": "2026-12-29T16:00:00",
+  "timeZone": "Europe/London",
+  "dealership": {
+    "id": 1,
+    "name": "Keyloop Demo London"
+  },
+  "serviceType": {
+    "id": 1,
+    "code": "OIL_CHANGE",
+    "name": "Oil and filter change"
+  },
+  "vehicle": {
+    "id": 5,
+    "vin": "MHFXW8EM1K2345678",
+    "make": "Toyota",
+    "model": "Vios"
+  },
+  "customer": {
+    "id": 4,
+    "name": "Pham Quoc Bao"
+  },
+  "technician": {
+    "id": 2,
+    "name": "Ben Clarke"
+  },
+  "serviceBay": {
+    "id": 1,
+    "name": "LDN General 1"
+  },
+  "createdAt": "2026-12-22T12:40:32.440779Z",
+  "cancelledAt": null
+}
+```
+
+The same request again (a client retry after a timeout): the same 201 body and `Location`, marked `Idempotent-Replayed: true`. No second appointment is created.
+
+```bash
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-vios-oil-1' \
+  -d "{\"vehicleId\": 5, \"serviceTypeId\": 1, \"dealershipId\": 1, \"startTime\": \"${DAY}T15:00:00Z\"}"
+```
+
+```http
+HTTP/1.1 201
+X-Request-Id: af1b9bbb-d9d8-4f31-814c-bffaf302615b
+Location: http://localhost:8080/api/v1/appointments/4
+Idempotent-Replayed: true
+Content-Type: application/json
+
+{
+  "id": 4,
+  "status": "CONFIRMED",
+  "startTime": "2026-12-29T15:00:00Z",
+  "endTime": "2026-12-29T16:00:00Z",
+  "localStartTime": "2026-12-29T15:00:00",
+  "localEndTime": "2026-12-29T16:00:00",
+  "timeZone": "Europe/London",
+  "dealership": {
+    "id": 1,
+    "name": "Keyloop Demo London"
+  },
+  "serviceType": {
+    "id": 1,
+    "code": "OIL_CHANGE",
+    "name": "Oil and filter change"
+  },
+  "vehicle": {
+    "id": 5,
+    "vin": "MHFXW8EM1K2345678",
+    "make": "Toyota",
+    "model": "Vios"
+  },
+  "customer": {
+    "id": 4,
+    "name": "Pham Quoc Bao"
+  },
+  "technician": {
+    "id": 2,
+    "name": "Ben Clarke"
+  },
+  "serviceBay": {
+    "id": 1,
+    "name": "LDN General 1"
+  },
+  "createdAt": "2026-12-22T12:40:32.440779Z",
+  "cancelledAt": null
+}
+```
+
+The same key with a different request (another start time): 422.
+
+```bash
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-vios-oil-1' \
+  -d "{\"vehicleId\": 5, \"serviceTypeId\": 1, \"dealershipId\": 1, \"startTime\": \"${DAY}T16:00:00Z\"}"
+```
+
+```http
+HTTP/1.1 422
+X-Request-Id: eca4935b-47fa-401c-b186-2fbedd4dc4fa
+Content-Type: application/problem+json
+
+{
+  "detail": "The Idempotency-Key was already used with a different request",
+  "status": 422,
+  "title": "Unprocessable Content",
+  "code": "IDEMPOTENCY_KEY_REUSED",
+  "requestId": "eca4935b-47fa-401c-b186-2fbedd4dc4fa"
+}
+```
+
+A malformed key: 400 `INVALID_REQUEST`; the key is not echoed. The detail starts with "Malformed request body" although the header is at fault: the `INVALID_REQUEST` message template is shared by every 400 and is unchanged on purpose (D6-10).
+
+```bash
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' -H 'Idempotency-Key: has spaces' \
+  -d "{\"vehicleId\": 5, \"serviceTypeId\": 1, \"dealershipId\": 1, \"startTime\": \"${DAY}T15:00:00Z\"}"
+```
+
+```http
+HTTP/1.1 400
+X-Request-Id: f7881b8b-fb4c-4f0d-973b-dd443e630ad7
+Content-Type: application/problem+json
+
+{
+  "detail": "Malformed request body: header Idempotency-Key must be 1 to 64 characters, each a letter, a digit or '-'",
+  "status": 400,
+  "title": "Bad Request",
+  "code": "INVALID_REQUEST",
+  "requestId": "f7881b8b-fb4c-4f0d-973b-dd443e630ad7"
+}
+```
+
+A replay shows the appointment as it is now (D6-5): after a cancel, the same retry returns the CANCELLED appointment, still as a replayed 201. Only the status lines are shown.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE/api/v1/appointments/4/cancel"
+curl -si -X POST "$BASE/api/v1/appointments" -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-vios-oil-1' \
+  -d "{\"vehicleId\": 5, \"serviceTypeId\": 1, \"dealershipId\": 1, \"startTime\": \"${DAY}T15:00:00Z\"}" \
+  | grep -oE '^HTTP/1.1 [0-9]+|^Idempotent-Replayed: true|"status":"[A-Z]+"'
+```
+
+```text
+200
+HTTP/1.1 201
+Idempotent-Replayed: true
+"status":"CANCELLED"
+```
+
+The `app` log has one line per replay, with the key (format-checked like the request id) and no personal data: `docker compose logs app | grep replayed`.
+
 ## Actuator
 
 No details in health (no authentication, D5-6); build info; booking metrics after the requests above.
@@ -1140,15 +1404,18 @@ curl -s "$BASE/actuator/prometheus" | grep -E '^booking_(outcome_total|conflict_
 ```
 
 ```http
-booking_duration_seconds_count{result="confirmed"} 3
-booking_duration_seconds_count{result="not_bookable"} 2
-booking_duration_seconds_count{result="rejected"} 6
+booking_duration_seconds_count{result="confirmed"} 4
+booking_duration_seconds_count{result="not_bookable"} 3
+booking_duration_seconds_count{result="rejected"} 7
+booking_duration_seconds_count{result="replayed"} 2
+booking_outcome_total{reason="IDEMPOTENCY_KEY_REUSED",result="rejected"} 1.0
 booking_outcome_total{reason="NOT_FOUND",result="rejected"} 1.0
-booking_outcome_total{reason="NO_QUALIFIED_TECHNICIAN_AVAILABLE",result="not_bookable"} 1.0
+booking_outcome_total{reason="NO_QUALIFIED_TECHNICIAN_AVAILABLE",result="not_bookable"} 2.0
 booking_outcome_total{reason="NO_QUALIFIED_TECHNICIAN_AVAILABLE+VEHICLE_ALREADY_BOOKED",result="not_bookable"} 1.0
 booking_outcome_total{reason="OUTSIDE_OPENING_HOURS",result="rejected"} 2.0
 booking_outcome_total{reason="START_TIME_BEYOND_HORIZON",result="rejected"} 1.0
 booking_outcome_total{reason="START_TIME_IN_PAST",result="rejected"} 1.0
 booking_outcome_total{reason="START_TIME_NOT_ON_GRID",result="rejected"} 1.0
-booking_outcome_total{reason="none",result="confirmed"} 3.0
+booking_outcome_total{reason="none",result="confirmed"} 4.0
+booking_outcome_total{reason="none",result="replayed"} 2.0
 ```

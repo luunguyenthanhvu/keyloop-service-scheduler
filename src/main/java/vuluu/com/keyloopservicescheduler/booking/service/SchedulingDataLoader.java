@@ -1,7 +1,10 @@
 package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
@@ -17,12 +20,14 @@ import vuluu.com.keyloopservicescheduler.domain.ServiceBayRepository;
 import vuluu.com.keyloopservicescheduler.domain.ServiceType;
 import vuluu.com.keyloopservicescheduler.domain.ServiceTypeRepository;
 import vuluu.com.keyloopservicescheduler.domain.TechnicianRepository;
+import vuluu.com.keyloopservicescheduler.domain.TechnicianShiftRepository;
 import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
 
 /**
  * Every database read the scheduling flows share (Phase 4 review, tech lead decision): the inputs of a slot search,
- * the duration and opening-hour lookups used by the booking too (F1.4, F1.5), and the per-day busy-time load of the
- * slot engine (F4.3, F4.5). {@link SlotFinder} itself only computes. Must run inside a transaction.
+ * the duration and opening-hour lookups used by the booking too (F1.4, F1.5), the technician shifts (T6.1, shared by
+ * the booking and the slot engine) and the per-day busy-time load of the slot engine (F4.3, F4.5). {@link SlotFinder}
+ * itself only computes. Must run inside a transaction.
  */
 @Component
 @RequiredArgsConstructor
@@ -36,6 +41,7 @@ public class SchedulingDataLoader {
   private final TechnicianRepository technicians;
   private final ServiceBayRepository bays;
   private final AppointmentRepository appointments;
+  private final TechnicianShiftRepository shiftTimes;
 
   /**
    * F4.3 / F5.3: the search inputs; unknown dealership, service type or vehicle -> 404, in the BR-2 order (D4-4).
@@ -68,6 +74,19 @@ public class SchedulingDataLoader {
     return openingHours.findByDealershipId(dealershipId).stream()
         .map(h -> new OpeningInterval(h.getDayOfWeek(), h.getOpens(), h.getCloses()))
         .toList();
+  }
+
+  /**
+   * F1.6 / F4.5 / F5.4, T6.1: the weekly shifts of every technician of the dealership, one query (D6-2). Technicians
+   * without a row are absent from the result and work the opening hours (D6-1). Callers load it once per request and
+   * only when there is something to check (no candidate start, no query).
+   */
+  public TechnicianShifts shifts(long dealershipId) {
+    Map<Long, List<OpeningInterval>> byTechnician = new LinkedHashMap<>();
+    shiftTimes.findShiftTimes(dealershipId).forEach(s -> byTechnician
+        .computeIfAbsent(s.technicianId(), id -> new ArrayList<>())
+        .add(new OpeningInterval(s.day(), s.starts(), s.ends())));
+    return new TechnicianShifts(byTechnician);
   }
 
   /** F4.5: one query per resource type for {@code [from, to)} (OQ-7); no vehicle query without a vehicle. */

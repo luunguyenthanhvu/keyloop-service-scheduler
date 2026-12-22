@@ -31,11 +31,27 @@ class DemoSeedTest extends AbstractIntegrationTest {
   VehicleRepository vehicles;
 
   @Test
-  @DisplayName("OQ-15: Flyway applied V1 (db/migration) and V100 (db/seed)")
+  @DisplayName("OQ-15: Flyway applied V1-V3 (db/migration) and V100-V101 (db/seed), in version order on a fresh "
+      + "database (Phase 6 added V2, V3, V101)")
   void flywayAppliedSchemaAndSeed() {
     List<String> applied = jdbc.queryForList(
         "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
-    assertThat(applied).containsExactly("1", "100");
+    assertThat(applied).containsExactly("1", "2", "3", "100", "101");
+  }
+
+  @Test
+  @DisplayName("OQ-11/D6-1/T6.1: S7, London's only EV technician works Mon-Fri 08:00-13:00; nobody else has a shift")
+  void demoShift() {
+    assertThat(jdbc.queryForList("""
+        SELECT s.technician_id || ' ' || s.day_of_week || ' ' || to_char(s.starts, 'HH24:MI') || '-'
+               || to_char(s.ends, 'HH24:MI')
+        FROM technician_shift s ORDER BY s.technician_id, s.day_of_week""", String.class))
+        .containsExactly("1 1 08:00-13:00", "1 2 08:00-13:00", "1 3 08:00-13:00", "1 4 08:00-13:00",
+            "1 5 08:00-13:00");
+    assertThat(jdbc.queryForObject("""
+        SELECT count(*) FROM technician t JOIN technician_skill ts ON ts.technician_id = t.id
+        WHERE t.dealership_id = ? AND ts.skill_id = (SELECT id FROM skill WHERE code = 'EV_HIGH_VOLTAGE')""",
+        Integer.class, LONDON)).as("Alice is the only EV-qualified technician in London").isEqualTo(1);
   }
 
   @Test

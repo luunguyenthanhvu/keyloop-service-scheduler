@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,8 +42,9 @@ class SchemaConstraintsTest extends AbstractIntegrationTest {
   @BeforeEach
   void createFixture() {
     jdbc.execute("""
-        TRUNCATE appointment, technician_skill, technician, service_bay, dealership_service_duration,
-                 service_type, skill, vehicle, customer, dealership_opening_hours, dealership
+        TRUNCATE idempotency_key, appointment, technician_shift, technician_skill, technician, service_bay,
+                 dealership_service_duration, service_type, skill, vehicle, customer, dealership_opening_hours,
+                 dealership
         RESTART IDENTITY CASCADE""");
     dealershipA = id("INSERT INTO dealership (name, time_zone) VALUES ('A', 'Europe/London') RETURNING id");
     dealershipB = id("INSERT INTO dealership (name, time_zone) VALUES ('B', 'Asia/Ho_Chi_Minh') RETURNING id");
@@ -269,9 +271,60 @@ class SchemaConstraintsTest extends AbstractIntegrationTest {
     }
   }
 
+  @Nested
+  @DisplayName("Technician shifts (OQ-11, T6.1, V2)")
+  class Shifts {
+
+    @Test
+    @DisplayName("T6.1/D6-1: a shift that ends at or before it starts -> 23514 technician_shift_order_valid")
+    void endBeforeStartRejected() {
+      assertRejected(CHECK_VIOLATION, "technician_shift_order_valid", () -> shift(techA1, 1, "12:00", "08:00"));
+      assertRejected(CHECK_VIOLATION, "technician_shift_order_valid", () -> shift(techA1, 1, "08:00", "08:00"));
+    }
+
+    @ParameterizedTest(name = "shift {0}-{1} rejected")
+    @CsvSource({"08:10,12:00", "08:00,12:05", "08:00:30,12:00"})
+    @DisplayName("T6.1/D6-1/OQ-5: a shift off the 15-minute grid -> 23514 technician_shift_on_grid")
+    void offGridRejected(String starts, String ends) {
+      assertRejected(CHECK_VIOLATION, "technician_shift_on_grid", () -> shift(techA1, 1, starts, ends));
+    }
+
+    @Test
+    @DisplayName("T6.1/D6-1: day_of_week outside 1..7 -> 23514 technician_shift_day_valid")
+    void dayOutOfRangeRejected() {
+      assertRejected(CHECK_VIOLATION, "technician_shift_day_valid", () -> shift(techA1, 8, "08:00", "12:00"));
+    }
+
+    @Test
+    @DisplayName("T6.1/D6-1: two overlapping shifts of one technician on one day -> 23P01 technician_shift_no_overlap")
+    void overlappingShiftsRejected() {
+      shift(techA1, 1, "08:00", "12:00");
+
+      assertRejected(EXCLUSION_VIOLATION, "technician_shift_no_overlap", () -> shift(techA1, 1, "11:45", "14:00"));
+    }
+
+    @Test
+    @DisplayName("T6.1/D6-1: touching shifts, other days and other technicians are accepted")
+    void touchingAndUnrelatedShiftsAccepted() {
+      shift(techA1, 1, "08:00", "12:00");
+
+      assertThatCode(() -> {
+        shift(techA1, 1, "12:00", "13:00"); // touches the first shift
+        shift(techA1, 2, "08:00", "12:00"); // other day
+        shift(techA2, 1, "08:00", "12:00"); // other technician
+      }).doesNotThrowAnyException();
+    }
+  }
+
   // -------------------------------------------------------------------------------------------------
   // Helpers
   // -------------------------------------------------------------------------------------------------
+
+  private void shift(long technician, int dayOfWeek, String starts, String ends) {
+    jdbc.update("""
+        INSERT INTO technician_shift (technician_id, day_of_week, starts, ends)
+        VALUES (?, ?, ?::time, ?::time)""", technician, dayOfWeek, starts, ends);
+  }
 
   private void assertRejected(String sqlState, String constraint, ThrowingCallable statement) {
     Throwable thrown = catchThrowable(statement);

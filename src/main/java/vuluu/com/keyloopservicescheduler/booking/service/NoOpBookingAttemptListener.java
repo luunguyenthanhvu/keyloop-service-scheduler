@@ -17,6 +17,11 @@ public class NoOpBookingAttemptListener implements BookingAttemptListener {
   }
 
   @Override
+  public void afterIdempotencyKeyInsert(int attempt) {
+    // no-op
+  }
+
+  @Override
   public void afterCancelLock(long appointmentId) {
     // no-op
   }

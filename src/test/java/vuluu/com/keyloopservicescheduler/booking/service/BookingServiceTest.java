@@ -68,10 +68,13 @@ import vuluu.com.keyloopservicescheduler.domain.DealershipRepository;
 import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDuration;
 import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDurationId;
 import vuluu.com.keyloopservicescheduler.domain.DealershipServiceDurationRepository;
+import vuluu.com.keyloopservicescheduler.domain.IdempotencyKey;
+import vuluu.com.keyloopservicescheduler.domain.IdempotencyKeyRepository;
 import vuluu.com.keyloopservicescheduler.domain.ServiceBayRepository;
 import vuluu.com.keyloopservicescheduler.domain.ServiceType;
 import vuluu.com.keyloopservicescheduler.domain.ServiceTypeRepository;
 import vuluu.com.keyloopservicescheduler.domain.TechnicianRepository;
+import vuluu.com.keyloopservicescheduler.domain.TechnicianShiftRepository;
 import vuluu.com.keyloopservicescheduler.domain.Vehicle;
 import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
 
@@ -94,6 +97,9 @@ class BookingServiceTest {
   final AppointmentRepository appointments = lenientMock(AppointmentRepository.class);
   final DealershipOpeningHoursRepository openingHours = lenientMock(DealershipOpeningHoursRepository.class);
   final DealershipServiceDurationRepository overrides = lenientMock(DealershipServiceDurationRepository.class);
+  final TechnicianShiftRepository shiftTimes = lenientMock(TechnicianShiftRepository.class);
+  /** Phase 6 (T6.2): unstubbed (no key row) except in {@link KeyRecheck}; the other key paths are in IdempotencyApiIT. */
+  final IdempotencyKeyRepository idempotencyKeys = lenientMock(IdempotencyKeyRepository.class);
   final AvailabilityChecker availability = lenientMock(AvailabilityChecker.class);
   final PlatformTransactionManager txManager = lenientMock(PlatformTransactionManager.class);
   final BookingAttemptListener listener = lenientMock(BookingAttemptListener.class);
@@ -113,10 +119,11 @@ class BookingServiceTest {
     // Real data loader and slot engine on the same mocks: duration and opening hours come from the loader (D4-3);
     // the busy-time queries are unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is
     // tested at API level). Transaction templates with the production settings, on the mocked manager.
+    // Phase 6 (T6.1): the shift repository is unstubbed (no row), so every technician works the opening hours (D6-1).
     SchedulingDataLoader loader = new SchedulingDataLoader(dealerships, serviceTypes, vehicles, openingHours, overrides,
-        technicians, bays, appointments);
+        technicians, bays, appointments, shiftTimes);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
-        loader, new SlotFinder(loader, rules), rules, availability,
+        idempotencyKeys, loader, new SlotFinder(loader, rules), rules, availability,
         new ByIdCandidateOrdering(), new AppointmentMapper(), listener, new BookingTelemetry(meters),
         TransactionConfig.readOnly(txManager), TransactionConfig.readCommitted(txManager));
 
@@ -276,6 +283,78 @@ class BookingServiceTest {
           .isInstanceOf(DataAccessResourceFailureException.class);
 
       assertThat(outcomes()).containsExactly(entry("error/SERVICE_UNAVAILABLE", 1.0));
+    }
+  }
+
+  @Nested
+  @DisplayName("T6.2/D6-12: a keyed request that ends NOT_BOOKABLE reads its key once more before the 409 (F5.2a)")
+  class KeyRecheck {
+
+    static final String KEY = "retry-key-1";
+
+    /** The pre-check sees the vehicle booked by appointment 77: the twin with the same key, committed after F1.2a. */
+    @BeforeEach
+    void twinCommittedAfterTheFirstLookup() {
+      preCheckReturns(new AvailabilityResult(List.of(1L), List.of(2L), List.of(77L)));
+      when(appointments.findDetailedById(77L)).thenReturn(Optional.of(stored(77, 1, 2)));
+    }
+
+    private IdempotencyKey committed(String requestHash) {
+      IdempotencyKey row = IdempotencyKey.pending(KEY, requestHash, NOW);
+      row.complete(77L);
+      return row;
+    }
+
+    @Test
+    @DisplayName("D6-12: first lookup empty, second returns the key row with the same hash -> replay of 77, no 409, "
+        + "no suggestions, no insert, outcome replayed")
+    void secondLookupReplays() {
+      when(idempotencyKeys.findById(KEY)).thenReturn(Optional.empty())
+          .thenReturn(Optional.of(committed(RequestHash.of(request(20, 10, 1)))));
+
+      BookingResult result = service.book(request(20, 10, 1), KEY);
+
+      assertThat(result.replayed()).isTrue();
+      assertThat(result.appointment().id()).isEqualTo(77L);
+      verify(idempotencyKeys, times(2)).findById(KEY);
+      verify(appointments, never()).saveAndFlush(any());
+      // The suggestion search (SchedulingDataLoader.search) is the only caller of existsById: never reached.
+      verify(vehicles, never()).existsById(anyLong());
+      assertThat(outcomes()).containsExactly(entry("replayed/none", 1.0));
+    }
+
+    @Test
+    @DisplayName("D6-12: second lookup finds the key with a different hash -> 422 IDEMPOTENCY_KEY_REUSED, not the 409")
+    void secondLookupDifferentHash() {
+      when(idempotencyKeys.findById(KEY)).thenReturn(Optional.empty())
+          .thenReturn(Optional.of(committed(RequestHash.of(request(20, 10, 1, "2027-01-05T11:00:00Z")))));
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1), KEY))
+          .isInstanceOfSatisfying(BusinessException.class,
+              e -> assertThat(e.code()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+      assertThat(outcomes()).containsExactly(entry("rejected/IDEMPOTENCY_KEY_REUSED", 1.0));
+    }
+
+    @Test
+    @DisplayName("D6-12: both lookups empty -> the 409 NOT_BOOKABLE as without a key, with its suggestions")
+    void stillNoKeyRefuses() {
+      when(idempotencyKeys.findById(KEY)).thenReturn(Optional.empty());
+
+      assertThatThrownBy(() -> service.book(request(20, 10, 1), KEY))
+          .isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.code()).isEqualTo(ErrorCode.NOT_BOOKABLE);
+            assertThat(e.reasons()).containsExactly(ErrorCode.VEHICLE_ALREADY_BOOKED);
+            assertThat(e.suggestedStartTimes()).isNotNull();
+          });
+      verify(idempotencyKeys, times(2)).findById(KEY);
+      verify(appointments, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("D6-12: without a key nothing is looked up")
+    void noKeyNoLookup() {
+      assertThatThrownBy(() -> service.book(request(20, 10, 1))).isInstanceOf(BusinessException.class);
+      verify(idempotencyKeys, never()).findById(any());
     }
   }
 

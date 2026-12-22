@@ -136,7 +136,7 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 **Exit:** tests for request id and metrics green; `docker compose up --build` works on the tech lead's machine; every cURL example verified.
 
 ### Phase 6: Nice-to-have (NICE, only if Phases 0-5 are merged by Tue night)
-In this order: T6.1 technician shifts (OQ-11); T6.2 `Idempotency-Key` (OQ-18); T6.3 create customer/vehicle endpoints (OQ-13). Anything not done goes to "future extensions" in the design doc.
+In this order: T6.1 technician shifts (OQ-11); T6.2 `Idempotency-Key` (OQ-18); T6.3 create customer/vehicle endpoints (OQ-13). Anything not done goes to "future extensions" in the design doc. **Status 2026-12-22:** T6.1 and T6.2 done; T6.3 cut by the tech lead (listed under "Future extensions" in [assumptions.md](assumptions.md), for the design doc T7.1).
 
 ### Phase 7: Documentation, video, submission (MUST, 3 h, Wed)
 
@@ -191,4 +191,4 @@ These came from the prototype branch. The tech lead decided each one on 2026-12-
 | Day availability disagreeing with booking | Test T4.3 books every listed slot |
 | Scope creep vs deadline | Phase gates; cut order in section 5 |
 | AI working ahead of approval (happened once) | Phase gates; prototype treated as reference only |
-| Demo seed is `V100` in `db/seed`: once a database has run V100 (demo profile), a later `V2` is a pending migration below the current version, so Flyway validation fails there (`outOfOrder` stays off on purpose). Running the default profile on a demo database also shows demo data | Reset the local demo database with `docker compose down -v` after adding a migration. Tests are unaffected (fresh Testcontainers database per context). If this becomes painful, move the seed to a repeatable `R__` script or Flyway callback (needs tech lead approval) |
+| Demo seed is `V100` in `db/seed`: once a database has run V100 (demo profile), a later `V2` is a pending migration below the current version, so Flyway validation fails there (`outOfOrder` stays off on purpose). Running the default profile on a demo database also shows demo data | Reset the local demo database with `docker compose down -v` after adding a migration. Tests are unaffected (fresh Testcontainers database per context). If this becomes painful, move the seed to a repeatable `R__` script or Flyway callback (needs tech lead approval). **Phase 6 (V2, V3, V101) hits this: run `docker compose down -v` before running Phase 6.** |
