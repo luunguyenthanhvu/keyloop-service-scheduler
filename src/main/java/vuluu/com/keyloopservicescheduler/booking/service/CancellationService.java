@@ -23,6 +23,8 @@ import vuluu.com.keyloopservicescheduler.domain.AppointmentStatus;
  * {@code cancelled_at = now}. Cancelled-and-started answers 409, because CANCELLED is final (D4-1). A concurrent
  * second cancel waits on the row lock, then sees CANCELLED. The slot is freed by the partial exclusion constraints
  * ({@code WHERE status = 'CONFIRMED'}); nothing else is written.
+ *
+ * <p>Every call ends with exactly one log line (D5-3): cancelled, refused with its code, or failed (500/503, D5-11).
  */
 @Service
 @RequiredArgsConstructor
@@ -32,10 +34,26 @@ public class CancellationService {
   private final BookingRules rules;
   private final AppointmentMapper mapper;
   private final BookingAttemptListener listener;
+  private final BookingTelemetry telemetry;
   @Qualifier(TransactionConfig.READ_COMMITTED)
   private final TransactionTemplate writeTx;
 
   public AppointmentResponse cancel(long appointmentId) {
+    AppointmentResponse cancelled;
+    try {
+      cancelled = cancelInTransaction(appointmentId);
+    } catch (BusinessException e) {
+      telemetry.cancelRefused(appointmentId, e.code());
+      throw e;
+    } catch (RuntimeException e) {
+      telemetry.cancelRefused(appointmentId, ErrorCode.forUnexpected(e));
+      throw e;
+    }
+    telemetry.cancelled(appointmentId);
+    return cancelled;
+  }
+
+  private AppointmentResponse cancelInTransaction(long appointmentId) {
     return writeTx.execute(status -> {
       // F3.3 lock the row (D4-1); 404 if unknown.
       Appointment a = appointments.lockById(appointmentId)

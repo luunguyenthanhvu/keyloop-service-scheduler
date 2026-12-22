@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import vuluu.com.keyloopservicescheduler.common.observability.RequestIdFilter;
 
 /**
  * The single error mapper (OQ-22): RFC 9457 {@code ProblemDetail}, always with a machine-readable {@code code}.
@@ -21,7 +22,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * 409 NOT_BOOKABLE also carries {@code reasons}, {@code suggestedStartTimes} (OQ-6, D4-5) and, for
  * VEHICLE_ALREADY_BOOKED, {@code conflictingAppointmentId}. Spring MVC's own
  * errors (validation, unreadable body, type mismatch, unknown route, 405...) keep Spring's problem details and get a
- * {@code code} added in {@link #handleExceptionInternal}.
+ * {@code code} added in {@link #handleExceptionInternal}. Every body also carries {@code requestId}, equal to the
+ * {@code X-Request-Id} response header, so a client reporting an error can quote it (D5-1, OQ-24).
  */
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
@@ -41,16 +43,34 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     if (e.suggestedStartTimes() != null) {
       problem.setProperty("suggestedStartTimes", e.suggestedStartTimes());
     }
+    withRequestId(problem);
     return ResponseEntity.status(e.code().status()).body(problem);
   }
 
+  /** D5-11: seconds a client should wait before retrying a 503 ({@code Retry-After}). */
+  static final int RETRY_AFTER_SECONDS = 5;
+
+  /**
+   * Every other exception, classified by {@link ErrorCode#forUnexpected} (D5-11): a temporary infrastructure failure
+   * (database unreachable, no transaction, query timeout) -> 503 SERVICE_UNAVAILABLE with {@code Retry-After},
+   * logged at WARN; anything else -> 500 INTERNAL_ERROR, logged at ERROR. The exception's message is never returned.
+   */
   @ExceptionHandler(Exception.class)
   ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
-    log.error(ErrorCode.INTERNAL_ERROR.format(), e);
-    ProblemDetail problem =
-        ProblemDetail.forStatusAndDetail(ErrorCode.INTERNAL_ERROR.status(), ErrorCode.INTERNAL_ERROR.format());
-    problem.setProperty("code", ErrorCode.INTERNAL_ERROR.name());
-    return ResponseEntity.internalServerError().body(problem);
+    ErrorCode code = ErrorCode.forUnexpected(e);
+    if (code == ErrorCode.SERVICE_UNAVAILABLE) {
+      log.warn(code.format(), e);
+    } else {
+      log.error(code.format(), e);
+    }
+    ProblemDetail problem = ProblemDetail.forStatusAndDetail(code.status(), code.format());
+    problem.setProperty("code", code.name());
+    withRequestId(problem);
+    ResponseEntity.BodyBuilder response = ResponseEntity.status(code.status());
+    if (code == ErrorCode.SERVICE_UNAVAILABLE) {
+      response.header(HttpHeaders.RETRY_AFTER, String.valueOf(RETRY_AFTER_SECONDS));
+    }
+    return response.body(problem);
   }
 
   @Override
@@ -62,6 +82,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
           : status.is4xxClientError() ? ErrorCode.INVALID_REQUEST
           : ErrorCode.INTERNAL_ERROR;
       problem.setProperty("code", code.name());
+      withRequestId(problem);
       if (ex instanceof MethodArgumentNotValidException invalid) {
         problem.setDetail(invalid.getBindingResult().getFieldErrors().stream()
             .map(f -> f.getField() + " " + f.getDefaultMessage())
@@ -72,6 +93,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
       }
     }
     return response;
+  }
+
+  /** D5-1: the id set by {@link RequestIdFilter}; absent only outside an HTTP request (unit tests). */
+  private static void withRequestId(ProblemDetail problem) {
+    String requestId = RequestIdFilter.current();
+    if (requestId != null) {
+      problem.setProperty("requestId", requestId);
+    }
   }
 
   /** A dotted lower-case package prefix such as {@code vuluu.com.x.} or {@code java.lang.} before a type name. */

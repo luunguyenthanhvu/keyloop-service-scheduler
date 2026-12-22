@@ -1,5 +1,6 @@
 package vuluu.com.keyloopservicescheduler.booking.service;
 
+import io.micrometer.core.instrument.Timer;
 import java.util.List;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -7,6 +8,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import vuluu.com.keyloopservicescheduler.booking.service.BookingTelemetry.ConflictAction;
+import vuluu.com.keyloopservicescheduler.booking.service.BookingTelemetry.Outcome;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
 import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
@@ -46,6 +49,10 @@ import vuluu.com.keyloopservicescheduler.domain.VehicleRepository;
  *       rethrown (500, OQ-8).</li>
  * </ol>
  *
+ * <p>Telemetry (OQ-24, T5.2, T5.3): {@link #book} records exactly one outcome per call (counter, timer, log line) in
+ * its {@code finally}; every conflict in the insert loop is counted once as soon as it is classified (D5-10) and
+ * logged once with the action taken ({@link BookingTelemetry}).
+ *
  * <p>Not {@code @Transactional} on purpose: every attempt has its own transaction (OQ-17), so a failed insert never
  * poisons the next one.
  */
@@ -73,6 +80,7 @@ public class BookingService {
   private final CandidateOrdering ordering;
   private final AppointmentMapper mapper;
   private final BookingAttemptListener attemptListener;
+  private final BookingTelemetry telemetry;
   @Qualifier(TransactionConfig.READ_ONLY)
   private final TransactionTemplate readTx;
   /** One READ COMMITTED transaction per insert attempt (OQ-17). */
@@ -83,8 +91,35 @@ public class BookingService {
    * Books an appointment or throws {@link BusinessException}. Every NOT_BOOKABLE, from the pre-check (F1.6) or from
    * the retry loop (F1.8b, F1.8e), leaves through this one place and gets {@code suggestedStartTimes} (F5, OQ-6,
    * D4-5), computed in a fresh read-only transaction after every write transaction has ended, so no row lock is held.
+   *
+   * <p>Exactly one outcome is recorded per call (D5-4), in {@code finally}: confirmed; a {@link BusinessException}
+   * (not bookable or rejected); any other exception, also one thrown while computing suggestions, as {@code error}
+   * with the code {@link ErrorCode#forUnexpected} gives (the same rule the error handler uses for the HTTP status,
+   * D5-11). The timer covers the whole call, suggestions included (D5-5).
    */
   public AppointmentResponse book(CreateAppointmentRequest request) {
+    Timer.Sample sample = telemetry.start();
+    // Only an Error (not an Exception) leaves this unchanged; it is still counted, as a 500.
+    Outcome outcome = Outcome.error(ErrorCode.INTERNAL_ERROR);
+    try {
+      Booked booked = bookWithSuggestions(request);
+      outcome = Outcome.confirmed(booked.response().id(), booked.technicianId(), booked.bayId(), booked.attempts());
+      return booked.response();
+    } catch (BusinessException e) {
+      outcome = e.code() == ErrorCode.NOT_BOOKABLE
+          ? Outcome.notBookable(e.reasons(), e.conflictingAppointmentId())
+          : Outcome.rejected(e.code());
+      throw e;
+    } catch (RuntimeException e) {
+      outcome = Outcome.error(ErrorCode.forUnexpected(e));
+      throw e;
+    } finally {
+      telemetry.record(sample, outcome);
+    }
+  }
+
+  /** The booking, or its refusal; a NOT_BOOKABLE refusal gets {@code suggestedStartTimes} here (F5, D4-5). */
+  private Booked bookWithSuggestions(CreateAppointmentRequest request) {
     try {
       return bookOrRefuse(request);
     } catch (BusinessException e) {
@@ -105,7 +140,7 @@ public class BookingService {
     });
   }
 
-  private AppointmentResponse bookOrRefuse(CreateAppointmentRequest request) {
+  private Booked bookOrRefuse(CreateAppointmentRequest request) {
     Prepared prepared = readTx.execute(status -> prepare(request));
     AvailabilityResult pre = prepared.availability();
     if (!pre.bookable()) {
@@ -115,38 +150,47 @@ public class BookingService {
     long bayId = ordering.bays(pre.freeBayIds()).getFirst();
 
     // Read back outside the retry: the booking is committed by now, so a failure here must never repeat the insert.
-    return get(insertWithRetry(prepared, technicianId, bayId));
+    Inserted inserted = insertWithRetry(prepared, technicianId, bayId);
+    return new Booked(get(inserted.appointmentId()), inserted.technicianId(), inserted.bayId(), inserted.attempts());
   }
 
-  /** F1.8: up to {@value #MAX_ATTEMPTS} insert attempts; returns the id of the committed appointment. */
-  private long insertWithRetry(Prepared prepared, long technicianId, long bayId) {
+  /** F1.8: up to {@value #MAX_ATTEMPTS} insert attempts; returns the committed id, technician, bay and attempt. */
+  private Inserted insertWithRetry(Prepared prepared, long technicianId, long bayId) {
     for (int attempt = 1; ; attempt++) {
       attemptListener.beforeInsert(attempt, technicianId, bayId);
       ResourceClash clash;
       try {
         long tech = technicianId;
         long bay = bayId;
-        return writeTx.execute(status -> insert(prepared, tech, bay));
+        long id = writeTx.execute(status -> insert(prepared, tech, bay));
+        return new Inserted(id, tech, bay, attempt);
       } catch (DataAccessException e) {
         // F1.8a: only 23P01 on one of our constraints (OQ-8) or 40P01 (D3-2) is handled; anything else is a 500.
         clash = ExclusionViolationClassifier.classify(e).orElseThrow(() -> e);
       }
       attemptListener.onClash(attempt, clash);
+      // D5-10: counted here, once, before any follow-up query can fail.
+      telemetry.countConflict(clash);
       switch (clash) {
         // F1.8b: the vehicle is already booked; another resource would not help (OQ-20).
-        case VEHICLE -> throw vehicleAlreadyBooked(prepared);
+        case VEHICLE -> {
+          telemetry.logConflict(attempt, clash, ConflictAction.GAVE_UP, null);
+          throw vehicleAlreadyBooked(prepared);
+        }
         // F1.8c: replace only the technician, keep the bay (OQ-6, D3-1).
-        case TECHNICIAN -> technicianId = replacement(attempt, () ->
+        case TECHNICIAN -> technicianId = replaceOrGiveUp(attempt, clash, () ->
             availability.freeTechnicianIds(prepared.dealershipId(), prepared.requiredSkillId(), prepared.slot()));
         // F1.8d: replace only the bay, keep the technician (OQ-6, D3-1).
-        case BAY -> bayId = replacement(attempt, () ->
+        case BAY -> bayId = replaceOrGiveUp(attempt, clash, () ->
             availability.freeBayIds(prepared.dealershipId(), prepared.requiredBayType(), prepared.slot()));
         // F1.8f: deadlock, resource unknown: retry with the same ids (D3-2). Safety net only: the D3-3 row locks make
         // conflicting inserts queue, so a deadlock is not expected here.
         case DEADLOCK -> {
           if (attempt >= MAX_ATTEMPTS) {
+            telemetry.logConflict(attempt, clash, ConflictAction.GAVE_UP, null);
             throw slotTakenConcurrently();
           }
+          telemetry.logConflict(attempt, clash, ConflictAction.RETRY_SAME, null);
         }
       }
     }
@@ -207,17 +251,17 @@ public class BookingService {
   /**
    * F1.8c/F1.8d: a candidate from a fresh read-only re-query (D3-1: the pre-check list is stale during a race),
    * picked by {@link CandidateOrdering#replacement} (D3-4). F1.8e: no attempt left, or nothing free -> 409
-   * SLOT_TAKEN_CONCURRENTLY (OQ-6, OQ-17).
+   * SLOT_TAKEN_CONCURRENTLY (OQ-6, OQ-17). Either way the conflict is logged once with its action (D5-3).
    */
-  private long replacement(int attempt, Supplier<List<Long>> freeIds) {
-    if (attempt >= MAX_ATTEMPTS) {
-      throw slotTakenConcurrently();
-    }
-    List<Long> free = readTx.execute(status -> freeIds.get());
+  private long replaceOrGiveUp(int attempt, ResourceClash clash, Supplier<List<Long>> freeIds) {
+    List<Long> free = attempt >= MAX_ATTEMPTS ? List.of() : readTx.execute(status -> freeIds.get());
     if (free.isEmpty()) {
+      telemetry.logConflict(attempt, clash, ConflictAction.GAVE_UP, null);
       throw slotTakenConcurrently();
     }
-    return ordering.replacement(free);
+    long replacement = ordering.replacement(free);
+    telemetry.logConflict(attempt, clash, ConflictAction.REPLACED, replacement);
+    return replacement;
   }
 
   private static BusinessException slotTakenConcurrently() {
@@ -229,6 +273,13 @@ public class BookingService {
     List<Long> overlapping = readTx.execute(status -> availability.vehicleConflictIds(p.vehicleId(), p.slot()));
     return BusinessException.notBookable(List.of(ErrorCode.VEHICLE_ALREADY_BOOKED),
         overlapping.isEmpty() ? null : overlapping.getFirst());
+  }
+
+  /** The committed appointment and the technician, bay and attempt that won (for the outcome line, D5-3). */
+  private record Inserted(long appointmentId, long technicianId, long bayId, int attempts) {
+  }
+
+  private record Booked(AppointmentResponse response, long technicianId, long bayId, int attempts) {
   }
 
   private record Prepared(

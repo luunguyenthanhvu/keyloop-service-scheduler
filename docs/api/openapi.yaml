@@ -1,0 +1,748 @@
+openapi: 3.1.0
+info:
+  description: |-
+    Backend of the Unified Service Scheduler (Keyloop take-home, Scenario A). A client requests a service appointment for a vehicle, a service type and a dealership at a desired start time. The appointment is confirmed only if a service bay of the required type and a technician with the required skill are both free for the whole service duration (computed by the server).
+
+    Errors are RFC 9457 problem details (`application/problem+json`) with a machine-readable `code` and the `requestId` of the request (also in the `X-Request-Id` response header). A 409 lists every `reasons` value that applies and up to three `suggestedStartTimes`.
+
+    Times: send ISO-8601 with an offset; responses give UTC and dealership-local times. Bookings must start on a 15-minute boundary in the dealership's local time, in the future and at most 90 days ahead.
+  title: Unified Service Scheduler API
+  version: v1
+servers:
+- description: Set baseUrl to the instance you run
+  url: "{baseUrl}"
+  variables:
+    baseUrl:
+      default: http://localhost:8080
+      description: Base URL of a running instance. The default is the local run (docker
+        compose up --build); no hosted instance exists.
+tags:
+- description: "Dealerships and service types: the ids the booking API needs"
+  name: Reference data
+- description: Bookable start times of one dealership-local day
+  name: Availability
+- description: "Book, read and cancel service appointments"
+  name: Appointments
+paths:
+  /api/v1/appointments:
+    post:
+      description: "Confirms the appointment only if a qualified technician and a\
+        \ bay of the required type are both free for the whole duration, which the\
+        \ server computes (OQ-4). The system picks the technician and bay. A 409 lists\
+        \ every reason that applies and up to three suggestedStartTimes."
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAppointmentRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                id: 1
+                status: CONFIRMED
+                startTime: 2026-12-29T09:00:00Z
+                endTime: 2026-12-29T10:00:00Z
+                localStartTime: 2026-12-29T09:00:00
+                localEndTime: 2026-12-29T10:00:00
+                timeZone: Europe/London
+                dealership:
+                  id: 1
+                  name: Keyloop Demo London
+                serviceType:
+                  id: 1
+                  code: OIL_CHANGE
+                  name: Oil and filter change
+                vehicle:
+                  id: 1
+                  vin: WVWZZZ1JZXW000001
+                  make: Volkswagen
+                  model: Golf
+                customer:
+                  id: 1
+                  name: Emma Wilson
+                technician:
+                  id: 1
+                  name: Alice Turner
+                serviceBay:
+                  id: 1
+                  name: LDN General 1
+                createdAt: 2026-12-22T08:00:50.638920Z
+                cancelledAt: null
+              schema:
+                $ref: "#/components/schemas/AppointmentResponse"
+          description: Booked
+          headers:
+            Location:
+              description: URL of the new appointment
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              example:
+                detail: "Malformed request body: Unrecognized property \"endTime\"\
+                  , not marked as ignorable (4 known properties: \"vehicleId\", \"\
+                  serviceTypeId\", \"dealershipId\", \"startTime\")"
+                status: 400
+                title: Bad Request
+                code: INVALID_REQUEST
+                requestId: 720bb080-a6f9-439c-b7bc-70f24d393961
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Malformed request: bad JSON, missing or unknown field, no\
+            \ offset, start not on the 15-minute grid"
+        "404":
+          content:
+            application/problem+json:
+              example:
+                detail: Vehicle 999 does not exist
+                status: 404
+                title: Not Found
+                code: NOT_FOUND
+                requestId: 3474fcf3-e6a0-4ac3-95e0-c970f9ef7cb5
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Unknown dealership, service type or vehicle"
+        "409":
+          content:
+            application/problem+json:
+              example:
+                detail: "The requested slot cannot be booked: [NO_QUALIFIED_TECHNICIAN_AVAILABLE,\
+                  \ VEHICLE_ALREADY_BOOKED]"
+                status: 409
+                title: Conflict
+                code: NOT_BOOKABLE
+                reasons:
+                - NO_QUALIFIED_TECHNICIAN_AVAILABLE
+                - VEHICLE_ALREADY_BOOKED
+                conflictingAppointmentId: 1
+                suggestedStartTimes:
+                - startTime: 2026-12-29T11:30:00Z
+                  endTime: 2026-12-29T13:00:00Z
+                  localStartTime: 2026-12-29T11:30:00Z
+                  localEndTime: 2026-12-29T13:00:00Z
+                - startTime: 2026-12-29T11:45:00Z
+                  endTime: 2026-12-29T13:15:00Z
+                  localStartTime: 2026-12-29T11:45:00Z
+                  localEndTime: 2026-12-29T13:15:00Z
+                - startTime: 2026-12-29T12:00:00Z
+                  endTime: 2026-12-29T13:30:00Z
+                  localStartTime: 2026-12-29T12:00:00Z
+                  localEndTime: 2026-12-29T13:30:00Z
+                requestId: f17bf73f-264b-435c-98d9-1fefb749bda5
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Not bookable: every reason that applies, plus suggestedStartTimes"
+        "422":
+          content:
+            application/problem+json:
+              example:
+                detail: The appointment (2026-12-29T20:00 to 2026-12-29T21:00 Europe/London)
+                  must fit inside one opening interval of the dealership
+                status: 422
+                title: Unprocessable Content
+                code: OUTSIDE_OPENING_HOURS
+                requestId: ca4b24fd-6cee-40e8-a8d0-ce3a96ab9e2d
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Breaks a business rule: in the past, more than 90 days ahead,\
+            \ or outside opening hours"
+      summary: Book a service appointment
+      tags:
+      - Appointments
+  /api/v1/appointments/{id}:
+    get:
+      operationId: get
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                id: 1
+                status: CONFIRMED
+                startTime: 2026-12-29T09:00:00Z
+                endTime: 2026-12-29T10:00:00Z
+                localStartTime: 2026-12-29T09:00:00
+                localEndTime: 2026-12-29T10:00:00
+                timeZone: Europe/London
+                dealership:
+                  id: 1
+                  name: Keyloop Demo London
+                serviceType:
+                  id: 1
+                  code: OIL_CHANGE
+                  name: Oil and filter change
+                vehicle:
+                  id: 1
+                  vin: WVWZZZ1JZXW000001
+                  make: Volkswagen
+                  model: Golf
+                customer:
+                  id: 1
+                  name: Emma Wilson
+                technician:
+                  id: 1
+                  name: Alice Turner
+                serviceBay:
+                  id: 1
+                  name: LDN General 1
+                createdAt: 2026-12-22T08:00:50.638920Z
+                cancelledAt: null
+              schema:
+                $ref: "#/components/schemas/AppointmentResponse"
+          description: The appointment
+        "400":
+          content:
+            application/problem+json:
+              example:
+                detail: "Failed to convert 'id' with value: 'abc'"
+                status: 400
+                title: Bad Request
+                code: INVALID_REQUEST
+                requestId: demo-400-id
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The id is not a number
+        "404":
+          content:
+            application/problem+json:
+              example:
+                detail: Appointment 999 does not exist
+                status: 404
+                title: Not Found
+                code: NOT_FOUND
+                requestId: 2fbf629a-bf1a-47bb-97ef-c505fca1f7af
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unknown appointment
+      summary: Get an appointment by id
+      tags:
+      - Appointments
+  /api/v1/appointments/{id}/cancel:
+    post:
+      description: CONFIRMED -> CANCELLED; the slot becomes free. Only before the
+        appointment starts (server clock).
+      operationId: cancel
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                id: 1
+                status: CANCELLED
+                startTime: 2026-12-29T09:00:00Z
+                endTime: 2026-12-29T10:00:00Z
+                localStartTime: 2026-12-29T09:00:00
+                localEndTime: 2026-12-29T10:00:00
+                timeZone: Europe/London
+                dealership:
+                  id: 1
+                  name: Keyloop Demo London
+                serviceType:
+                  id: 1
+                  code: OIL_CHANGE
+                  name: Oil and filter change
+                vehicle:
+                  id: 1
+                  vin: WVWZZZ1JZXW000001
+                  make: Volkswagen
+                  model: Golf
+                customer:
+                  id: 1
+                  name: Emma Wilson
+                technician:
+                  id: 1
+                  name: Alice Turner
+                serviceBay:
+                  id: 1
+                  name: LDN General 1
+                createdAt: 2026-12-22T08:00:50.638920Z
+                cancelledAt: 2026-12-22T08:00:51.396782Z
+              schema:
+                $ref: "#/components/schemas/AppointmentResponse"
+          description: Cancelled
+        "400":
+          content:
+            application/problem+json:
+              example:
+                detail: "Failed to convert 'id' with value: 'abc'"
+                status: 400
+                title: Bad Request
+                code: INVALID_REQUEST
+                requestId: demo-400-id
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: The id is not a number
+        "404":
+          content:
+            application/problem+json:
+              example:
+                detail: Appointment 999 does not exist
+                status: 404
+                title: Not Found
+                code: NOT_FOUND
+                requestId: 2fbf629a-bf1a-47bb-97ef-c505fca1f7af
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unknown appointment
+        "409":
+          content:
+            application/problem+json:
+              example:
+                detail: Appointment 1 is already cancelled
+                status: 409
+                title: Conflict
+                code: APPOINTMENT_ALREADY_CANCELLED
+                requestId: 074da6dc-f501-45a8-9ecb-5e0ad1a78f59
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Already cancelled
+        "422":
+          content:
+            application/problem+json:
+              example:
+                detail: Appointment 1 has already started (start 2026-12-29T09:00:00Z)
+                status: 422
+                title: Unprocessable Content
+                code: APPOINTMENT_ALREADY_STARTED
+                requestId: 074da6dc-f501-45a8-9ecb-5e0ad1a78f59
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Already started
+      summary: Cancel an appointment
+      tags:
+      - Appointments
+  /api/v1/dealerships:
+    get:
+      description: "Ordered by id, with time zone, weekly opening hours (local time)\
+        \ and duration overrides."
+      operationId: dealerships
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+              - id: 1
+                name: Keyloop Demo London
+                timeZone: Europe/London
+                openingHours:
+                - dayOfWeek: MONDAY
+                  opens: 08:00:00
+                  closes: 17:00:00
+                - dayOfWeek: TUESDAY
+                  opens: 08:00:00
+                  closes: 17:00:00
+                - dayOfWeek: WEDNESDAY
+                  opens: 08:00:00
+                  closes: 17:00:00
+                - dayOfWeek: THURSDAY
+                  opens: 08:00:00
+                  closes: 17:00:00
+                - dayOfWeek: FRIDAY
+                  opens: 08:00:00
+                  closes: 17:00:00
+                serviceDurations: []
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DealershipResponse"
+          description: Every dealership
+      summary: List dealerships
+      tags:
+      - Reference data
+  /api/v1/dealerships/{id}/availability:
+    get:
+      description: "Every start on the 15-minute grid of the dealership-local day\
+        \ that can be booked now: a qualified technician and a bay of the required\
+        \ type are free for the whole duration. A past day, a day beyond 90 days or\
+        \ a closed day gives an empty list. Not a reservation."
+      operationId: day
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+          exclusiveMinimum: 0
+      - in: query
+        name: serviceTypeId
+        required: true
+        schema:
+          type: integer
+          format: int64
+          exclusiveMinimum: 0
+      - in: query
+        name: date
+        required: true
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: vehicleId
+        required: false
+        schema:
+          type: integer
+          format: int64
+          exclusiveMinimum: 0
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                dealershipId: 1
+                serviceTypeId: 1
+                vehicleId: null
+                date: 2026-12-29
+                timeZone: Europe/London
+                durationMinutes: 60
+                startTimes:
+                - startTime: 2026-12-29T08:00:00Z
+                  endTime: 2026-12-29T09:00:00Z
+                  localStartTime: 2026-12-29T08:00:00Z
+                  localEndTime: 2026-12-29T09:00:00Z
+                - startTime: 2026-12-29T08:15:00Z
+                  endTime: 2026-12-29T09:15:00Z
+                  localStartTime: 2026-12-29T08:15:00Z
+                  localEndTime: 2026-12-29T09:15:00Z
+              schema:
+                $ref: "#/components/schemas/DayAvailabilityResponse"
+          description: The bookable starts
+        "400":
+          content:
+            application/problem+json:
+              example:
+                detail: Required parameter 'date' is not present.
+                status: 400
+                title: Bad Request
+                code: INVALID_REQUEST
+                requestId: demo-400-param
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Missing or invalid parameter
+        "404":
+          content:
+            application/problem+json:
+              example:
+                detail: Dealership 99 does not exist
+                status: 404
+                title: Not Found
+                code: NOT_FOUND
+                requestId: demo-404-d
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Unknown dealership, service type or vehicle"
+      summary: List the bookable start times of one day
+      tags:
+      - Availability
+  /api/v1/service-types:
+    get:
+      description: "Ordered by id, with default duration, required skill code and\
+        \ required bay type."
+      operationId: serviceTypes
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+              - id: 1
+                code: OIL_CHANGE
+                name: Oil and filter change
+                defaultDurationMinutes: 60
+                requiredSkill: GENERAL_MAINTENANCE
+                requiredBayType: GENERAL
+              - id: 2
+                code: ANNUAL_SERVICE
+                name: Annual service
+                defaultDurationMinutes: 120
+                requiredSkill: GENERAL_MAINTENANCE
+                requiredBayType: GENERAL
+              - id: 3
+                code: EV_BATTERY_CHECK
+                name: EV battery health check
+                defaultDurationMinutes: 90
+                requiredSkill: EV_HIGH_VOLTAGE
+                requiredBayType: EV
+              - id: 4
+                code: WHEEL_ALIGNMENT
+                name: Four-wheel alignment
+                defaultDurationMinutes: 60
+                requiredSkill: WHEEL_ALIGNMENT
+                requiredBayType: ALIGNMENT
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ServiceTypeResponse"
+          description: Every service type
+      summary: List service types
+      tags:
+      - Reference data
+components:
+  schemas:
+    AppointmentResponse:
+      type: object
+      properties:
+        cancelledAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        customer:
+          $ref: "#/components/schemas/Ref"
+        dealership:
+          $ref: "#/components/schemas/Ref"
+        endTime:
+          type: string
+          format: date-time
+        id:
+          type: integer
+          format: int64
+        localEndTime:
+          type: string
+          format: date-time
+        localStartTime:
+          type: string
+          format: date-time
+        serviceBay:
+          $ref: "#/components/schemas/Ref"
+        serviceType:
+          $ref: "#/components/schemas/ServiceTypeRef"
+        startTime:
+          type: string
+          format: date-time
+        status:
+          type: string
+        technician:
+          $ref: "#/components/schemas/Ref"
+        timeZone:
+          type: string
+        vehicle:
+          $ref: "#/components/schemas/VehicleRef"
+    CreateAppointmentRequest:
+      type: object
+      properties:
+        dealershipId:
+          type: integer
+          format: int64
+          example: 1
+          exclusiveMinimum: 0
+        serviceTypeId:
+          type: integer
+          format: int64
+          example: 1
+          exclusiveMinimum: 0
+        startTime:
+          type: string
+          format: date-time
+          description: "Desired start, ISO-8601 with offset, on a 15-minute boundary\
+            \ in the dealership's local time"
+          example: 2027-01-05T09:00:00Z
+        vehicleId:
+          type: integer
+          format: int64
+          example: 1
+          exclusiveMinimum: 0
+      required:
+      - dealershipId
+      - serviceTypeId
+      - startTime
+      - vehicleId
+    DayAvailabilityResponse:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        dealershipId:
+          type: integer
+          format: int64
+        durationMinutes:
+          type: integer
+          format: int32
+        serviceTypeId:
+          type: integer
+          format: int64
+        startTimes:
+          type: array
+          items:
+            $ref: "#/components/schemas/StartTimeResponse"
+        timeZone:
+          type: string
+        vehicleId:
+          type: integer
+          format: int64
+    DealershipResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        openingHours:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpeningInterval"
+        serviceDurations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceDuration"
+        timeZone:
+          type: string
+    OpeningInterval:
+      type: object
+      properties:
+        closes:
+          type: string
+          format: time-local
+        dayOfWeek:
+          type: string
+        opens:
+          type: string
+          format: time-local
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a machine-readable code (OQ-22)
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code
+          enum:
+          - INVALID_REQUEST
+          - START_TIME_NOT_ON_GRID
+          - NOT_FOUND
+          - NOT_BOOKABLE
+          - APPOINTMENT_ALREADY_CANCELLED
+          - START_TIME_IN_PAST
+          - START_TIME_BEYOND_HORIZON
+          - OUTSIDE_OPENING_HOURS
+          - APPOINTMENT_ALREADY_STARTED
+          - INTERNAL_ERROR
+          - SERVICE_UNAVAILABLE
+        conflictingAppointmentId:
+          type: integer
+          format: int64
+          description: "409 with VEHICLE_ALREADY_BOOKED only: the overlapping appointment\
+            \ (OQ-20)"
+          example: 7
+        detail:
+          type: string
+          description: "Human-readable explanation, from the ErrorCode message template"
+        reasons:
+          type: array
+          description: "409 NOT_BOOKABLE only: every reason that applies (OQ-6)"
+          items:
+            type: string
+            enum:
+            - NO_QUALIFIED_TECHNICIAN_AVAILABLE
+            - NO_BAY_AVAILABLE
+            - VEHICLE_ALREADY_BOOKED
+            - SLOT_TAKEN_CONCURRENTLY
+        requestId:
+          type: string
+          description: Equals the X-Request-Id response header (OQ-24)
+          example: demo-1
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+          example: 409
+        suggestedStartTimes:
+          type: array
+          description: "409 NOT_BOOKABLE only: up to 3 bookable starts after the requested\
+            \ one; [] if none (OQ-6)"
+          items:
+            $ref: "#/components/schemas/StartTimeResponse"
+        title:
+          type: string
+          description: Short summary of the HTTP status
+          example: Conflict
+    Ref:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    ServiceDuration:
+      type: object
+      properties:
+        durationMinutes:
+          type: integer
+          format: int32
+        serviceTypeId:
+          type: integer
+          format: int64
+    ServiceTypeRef:
+      type: object
+      properties:
+        code:
+          type: string
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    ServiceTypeResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        defaultDurationMinutes:
+          type: integer
+          format: int32
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        requiredBayType:
+          type: string
+        requiredSkill:
+          type: string
+    StartTimeResponse:
+      type: object
+      properties:
+        endTime:
+          type: string
+          format: date-time
+        localEndTime:
+          type: string
+          format: date-time
+        localStartTime:
+          type: string
+          format: date-time
+        startTime:
+          type: string
+          format: date-time
+    VehicleRef:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        make:
+          type: string
+        model:
+          type: string
+        vin:
+          type: string

@@ -15,12 +15,15 @@ import org.springframework.http.ProblemDetail;
 @AnalyzeClasses(packages = "vuluu.com.keyloopservicescheduler", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
 
-  /** Entities and repositories never reach the HTTP layer; the mappers live in booking.service (P-8 revised). */
+  /**
+   * Entities and repositories never reach an HTTP layer; the mappers live in each feature's service package (P-8
+   * revised). Widened in Phase 5 from booking.web to every web package (booking.web, catalog.web, common.web).
+   */
   @ArchTest
   static final ArchRule webDoesNotSeeTheDomain = noClasses()
-      .that().resideInAPackage("..booking.web..")
+      .that().resideInAPackage("..web..")
       .should().dependOnClassesThat().resideInAPackage("..domain..")
-      .because("entities never leave the service layer; booking.web sees only DTO records");
+      .because("entities never leave the service layer; web packages see only DTO records");
 
   /** The domain model does not know about the use cases built on it. */
   @ArchTest
@@ -36,8 +39,16 @@ class ArchitectureTest {
   @ArchTest
   static final ArchRule commonDoesNotSeeFeatures = noClasses()
       .that().resideInAPackage("..common..")
+      .should().dependOnClassesThat().resideInAnyPackage("..booking..", "..catalog..")
+      .because("common is shared by every feature (booking, catalog since Phase 5), so dependencies point into common"
+          + " only");
+
+  /** The reference data feature (T5.6) reads the domain itself; it never reuses booking's services or DTOs. */
+  @ArchTest
+  static final ArchRule catalogDoesNotSeeBooking = noClasses()
+      .that().resideInAPackage("..catalog..")
       .should().dependOnClassesThat().resideInAPackage("..booking..")
-      .because("common/error and common/web/dto are shared by every feature, so dependencies point into common only");
+      .because("features are independent; shared code belongs in common");
 
   /** Error responses are built in one place from the ErrorCode catalogue (P-9, OQ-22). */
   @ArchTest

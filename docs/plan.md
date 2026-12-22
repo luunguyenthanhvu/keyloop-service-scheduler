@@ -128,7 +128,7 @@ Goal: prove the stack builds and tests run before any feature work (OQ-26).
 |---|---|---|
 | T5.1 | `X-Request-Id` filter with safe-pattern check; MDC; echoed header | OQ-24 |
 | T5.2 | JSON logs under a `json` profile, enabled in the Docker `app` service (P-6); one log line per booking outcome and per lost race | OQ-24 |
-| T5.3 | Metrics `booking.outcome{result,reason}`, `booking.duration`, `booking.retry{resource}`; actuator health/info/prometheus | OQ-24 |
+| T5.3 | Metrics `booking.outcome{result,reason}`, `booking.duration`, `booking.conflict{resource}` (renamed from `booking.retry`, D5-5, 2026-12-22); actuator health/info/prometheus | OQ-24 |
 | T5.4 | OpenAPI metadata, export `docs/api/openapi.yaml`; `docs/curl-examples.md` run against seed data | REQ-4.3 |
 | T5.5 | **Moved forward and done in the Phase 1 branch (2026-12-21).** Multi-stage `Dockerfile` (`build`, `test`, `runtime` stages) + `app` service (profile `demo`) and `test` service in compose: running and testing need only Docker (P-7, revised) | |
 | T5.6 | NICE: read-only `GET /dealerships`, `/service-types` | OQ-15 |
