@@ -29,7 +29,9 @@ import org.springframework.stereotype.Component;
  * annotation. Under the fixed test clock it is constant, so the committed spec stays deterministic (D5-7). springdoc
  * caches the spec after the first request, so the day is the next Tuesday after the application started. The
  * {@code Idempotency-Key} header and the optional {@code vehicleId} filter get no example on purpose: Swagger UI would
- * send a prefilled value on every Execute.
+ * send a prefilled value on every Execute. Swagger UI also prefills a parameter from its schema's example, so the one
+ * on the header's {@code @Schema} in {@link AppointmentController} is removed here: with it, every booking after the
+ * first in a demo was answered 422 {@code IDEMPOTENCY_KEY_REUSED} (found while checking the demo, 2026-12-22).
  */
 @Component
 @RequiredArgsConstructor
@@ -76,6 +78,7 @@ public class TryItOutExamples implements OpenApiCustomizer {
         json.setExample(bookingExample(clock));
       }
     }
+    noExample(book, IdempotencyKeyHeader.NAME);
     Operation availability = get(openApi, "/api/v1/dealerships/{id}/availability");
     example(availability, "id", 1);
     example(availability, "serviceTypeId", 1);
@@ -101,6 +104,25 @@ public class TryItOutExamples implements OpenApiCustomizer {
     for (Parameter parameter : operation.getParameters()) {
       if (name.equals(parameter.getName())) {
         parameter.setExample(value);
+      }
+    }
+  }
+
+  /**
+   * Removes the parameter's example and its schema's example. Clearing the flag as well keeps swagger-core from
+   * writing {@code example: null}.
+   */
+  private static void noExample(Operation operation, String name) {
+    if (operation == null || operation.getParameters() == null) {
+      return;
+    }
+    for (Parameter parameter : operation.getParameters()) {
+      if (name.equals(parameter.getName())) {
+        parameter.setExample(null);
+        if (parameter.getSchema() != null) {
+          parameter.getSchema().setExample(null);
+          parameter.getSchema().setExampleSetFlag(false);
+        }
       }
     }
   }

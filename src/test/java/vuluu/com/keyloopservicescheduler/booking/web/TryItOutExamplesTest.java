@@ -8,6 +8,8 @@ import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import java.time.Clock;
@@ -53,11 +55,14 @@ class TryItOutExamplesTest {
   }
 
   @Test
-  @DisplayName("D7-1/REQ-4.3: the customizer fills the booking body and the availability and id parameters only")
+  @DisplayName("D7-1/REQ-4.3: the customizer fills the booking body and the availability and id parameters only, "
+      + "and empties the Idempotency-Key (OQ-18) also where its schema carries an example")
   void customise() {
     MediaType json = new MediaType();
+    Schema<String> keySchema = new StringSchema().example("golf-2027-01-05-0900");
     Operation book = new Operation().requestBody(new RequestBody().content(new Content().addMediaType(
-        "application/json", json))).addParametersItem(new Parameter().name("Idempotency-Key").in("header"));
+        "application/json", json))).addParametersItem(new Parameter().name("Idempotency-Key").in("header")
+        .schema(keySchema));
     Operation availability = new Operation().parameters(List.of(
         new Parameter().name("id"), new Parameter().name("serviceTypeId"), new Parameter().name("date"),
         new Parameter().name("vehicleId")));
@@ -74,6 +79,8 @@ class TryItOutExamplesTest {
     assertThat(json.getExample()).isEqualTo(Map.of(
         "vehicleId", 1, "serviceTypeId", 1, "dealershipId", 1, "startTime", "2027-01-05T09:00:00Z"));
     assertThat(book.getParameters().getFirst().getExample()).as("Idempotency-Key stays empty").isNull();
+    assertThat(keySchema.getExample()).as("Swagger UI prefills from the schema example too: removed").isNull();
+    assertThat(keySchema.getExampleSetFlag()).as("not written as example: null").isFalse();
     assertThat(availability.getParameters()).extracting(Parameter::getExample)
         .containsExactly(1, 1, "2027-01-05", null);
     assertThat(getById.getParameters().getFirst().getExample()).isEqualTo(1);
