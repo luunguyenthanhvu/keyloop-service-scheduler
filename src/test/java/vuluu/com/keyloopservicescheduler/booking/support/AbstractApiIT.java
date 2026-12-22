@@ -21,10 +21,11 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import vuluu.com.keyloopservicescheduler.AbstractIntegrationTest;
+import vuluu.com.keyloopservicescheduler.common.observability.RequestIdFilter;
 
 /**
  * MockMvc on the full context, real PostgreSQL 16 (Testcontainers), fixed clock, fresh data per test, recording
- * booking-attempt listener (P-3).
+ * booking-attempt listener (P-3), production request id filter (T5.1).
  */
 @Import({FixedClockTestConfig.class, AttemptListenerTestConfig.class})
 @TestPropertySource(properties = {
@@ -55,7 +56,9 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
 
   @BeforeEach
   void setUpApi() {
-    mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    // MockMvc applies no servlet filter by default; add the production request id filter so every API test runs
+    // through it as a real request would (OQ-24, T5.1).
+    mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(context.getBean(RequestIdFilter.class)).build();
     fx = BookingFixture.fresh(jdbc);
     attempts.reset();
     clock.reset();

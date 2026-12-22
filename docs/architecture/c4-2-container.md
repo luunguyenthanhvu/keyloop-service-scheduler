@@ -10,12 +10,12 @@ C4Container
     System_Ext(monitoring, "Monitoring (operator)", "Prometheus-compatible scraper, not part of this repo")
 
     System_Boundary(scheduler, "Unified Service Scheduler") {
-        Container(api, "Scheduler API", "Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Flyway); Docker image, compose service app, profile demo", "REST endpoints under /api/v1; booking rules; availability check; retry on lost races (OQ-8, OQ-17)")
-        Container(actuator, "Actuator endpoints", "Spring Boot Actuator, Micrometer", "Same process as the API: /actuator/health, /info, /prometheus (OQ-24)")
+        Container(api, "Scheduler API", "Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Flyway); Docker image, compose service app, profiles demo,json (ECS JSON logs)", "REST endpoints under /api/v1; booking rules; availability check; retry on lost races (OQ-8, OQ-17)")
+        Container(actuator, "Actuator endpoints", "Spring Boot Actuator, Micrometer", "Same process as the API: /actuator/health (UP/DOWN, no details), /info (build info), /prometheus (booking_outcome, booking_duration, booking_conflict) (OQ-24, D5-6)")
         ContainerDb(db, "PostgreSQL 16", "postgres:16-alpine, compose service postgres, volume postgres-data", "Schema by Flyway (db/migration); demo data only with the demo profile (db/seed). Exclusion constraints are the final guard against double booking (REQ-2.8)")
     }
 
-    Rel(client, api, "POST/GET /api/v1/appointments, /cancel; GET /v3/api-docs", "HTTPS/JSON")
+    Rel(client, api, "POST/GET /api/v1/appointments, /cancel; GET availability, /dealerships, /service-types; GET /v3/api-docs", "HTTPS/JSON")
     Rel(api, db, "Reads and writes; one READ COMMITTED transaction per booking attempt", "JDBC")
     Rel(monitoring, actuator, "Scrapes", "HTTP")
 

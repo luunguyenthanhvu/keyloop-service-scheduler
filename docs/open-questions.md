@@ -369,6 +369,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A** in code; describe B in the design doc.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** MUST: structured JSON logs; `X-Request-Id` accepted only if it matches UUID or `[A-Za-z0-9-]{1,64}`, otherwise generated (prevents log injection), put in the log context and echoed. Actuator health, info, prometheus. Metrics with bounded tags: `booking.outcome{result,reason}`, timer on the booking path, `booking.retry{resource}`. Tracing described in the design doc only.
+**Amended 2026-12-22 (Phase 5, D5-5, tech lead):** `booking.retry{resource}` is renamed `booking.conflict{resource}` (`booking_conflict_total`): it counts every conflict at insert time, including a vehicle conflict and the conflict that ends in give-up, neither of which is retried. Values of `resource`: technician, bay, vehicle, deadlock. Also (D5-6): health shows no details (no authentication, OQ-14).
 
 ### OQ-25 Persistent database
 **Why it matters.** The brief requires "a persistent database". The choice affects how OQ-17 can be enforced and how tests run.

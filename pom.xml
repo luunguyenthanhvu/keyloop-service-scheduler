@@ -132,6 +132,14 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+        <executions>
+          <!-- D5-6: META-INF/build-info.properties, shown by /actuator/info -->
+          <execution>
+            <goals>
+              <goal>build-info</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
       <!-- *IT tests (API and FxFlowIT, plan rule c) run in `verify`; version and executions from the Boot parent -->
       <plugin>

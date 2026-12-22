@@ -29,7 +29,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: demo
+      # demo: seed data (OQ-15); json: ECS JSON log lines with requestId (P-6, OQ-24).
+      SPRING_PROFILES_ACTIVE: demo,json
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/scheduler
       SPRING_DATASOURCE_USERNAME: scheduler
       SPRING_DATASOURCE_PASSWORD: scheduler

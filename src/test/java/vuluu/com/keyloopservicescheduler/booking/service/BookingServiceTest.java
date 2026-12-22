@@ -23,6 +23,7 @@ import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.ski
 import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.technician;
 import static vuluu.com.keyloopservicescheduler.booking.service.TestEntities.vehicle;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -109,7 +110,7 @@ class BookingServiceTest {
         technicians, bays, appointments);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
         loader, new SlotFinder(loader, rules), rules, availability,
-        new ByIdCandidateOrdering(), new AppointmentMapper(), listener,
+        new ByIdCandidateOrdering(), new AppointmentMapper(), listener, new BookingTelemetry(new SimpleMeterRegistry()),
         TransactionConfig.readOnly(txManager), TransactionConfig.readCommitted(txManager));
 
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
