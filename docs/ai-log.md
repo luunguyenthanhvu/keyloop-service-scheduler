@@ -747,3 +747,34 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - Asked the AI to fill the open "What I changed/rejected" sections from the recorded decisions (this pass).
 
 **Decisions made:** D7-1 (Swagger "Try it out" examples from the clock), at the tech lead's request; the clock-based form is the AI's choice, for review. The tech lead asked the AI to draft the AI Collaboration Narrative (T7.2 wording) and to add the Postman collection and the Swagger guide.
+
+## 2026-12-22: Demo check: Swagger prefilled the Idempotency-Key (after PR #19)
+**Tool / model:** Claude Code (CLI, Windows), Claude Opus 5.5.
+
+**Delegated:** check that the database and the running app are ready for the demo and the video.
+
+**AI found:**
+- The demo database was not fresh: appointment 1 (CANCELLED) and one stored Idempotency-Key, `golf-2027-01-05-0900`. The app log showed the tech lead's Swagger session: booking confirmed (appointment 1), the same request replayed, then cancelled.
+- That key is the example on the header's `@Schema` in `AppointmentController` (Phase 6). Swagger UI fills a parameter from its schema's example, so "Try it out" sent the key on every Execute. D7-1 had cleared only the parameter's own example. Sent as Swagger sends them, bodies B, C, H and I of the walkthrough all returned 422 `IDEMPOTENCY_KEY_REUSED` instead of 201, 409, 422 `START_TIME_IN_PAST` and 400 `START_TIME_NOT_ON_GRID`: from step 6 on, the demo would have failed unless the field was cleared by hand.
+
+**AI produced:**
+- `booking/web/TryItOutExamples`: also removes the example of the `Idempotency-Key` schema (and its "example set" flag, so swagger-core does not write `example: null`); javadoc says why. The Phase 6 controller annotation is unchanged.
+- `TryItOutExamplesTest.customise`: the header in the test now carries a schema example, as in the controller, and the test asserts that it is gone.
+- `docs/api/openapi.yaml` regenerated: one line less (`example: golf-2027-01-05-0900` under the header schema); the pattern and the description stay.
+- `CLAUDE.md` (D7-1) and this entry. Committed and pushed by the AI at the tech lead's request (P-10 exception, under the tech lead's git identity). The request was "push to PR #19", but #19 had been merged a few minutes before, so the commit went to `main` in a new PR, #20.
+
+**AI's own verification:**
+- Regenerate command from the `OpenApiSpecIT` javadoc: exit 0; the diff of `openapi.yaml` is that one line.
+- `docker compose run --rm test ./mvnw -B verify -Dit.test=OpenApiSpecIT`: surefire `Tests run: 252, Failures: 0, Errors: 0, Skipped: 0`, failsafe `Tests run: 8, Failures: 0, Errors: 0, Skipped: 0` (`OpenApiSpecIT`), BUILD SUCCESS.
+- App rebuilt on a fresh database (`down -v`, `up -d --build`): `/v3/api-docs` has the header schema `{type: string, pattern: [A-Za-z0-9-]{1,64}}` with no example; the body example is `2026-12-29T09:00:00Z`.
+- The 17 walkthrough steps sent as Swagger now sends them (no `Idempotency-Key` except steps 11-13): every result as in `docs/manual-testing.md`, plus the Ho Chi Minh booking (201, 08:00-10:30). Then `down -v` and `up -d` again: migrations 1, 2, 3, 100, 101 succeeded; dealerships 2, opening hours 17, service types 4, technicians 5, shifts 5, bays 8, customers 4, vehicles 5, appointments 0, keys 0; health 200, Swagger UI 200.
+
+**Issues / surprises:**
+- The earlier D7-1 check missed this: it looked at the parameter's `example`, not at its schema's, and the earlier 17-step check sent the requests by curl without a header, so it could not see what Swagger UI sends.
+- My first script for the 17 steps crashed after step 6 on its own parser (`reasons` is a list of strings); steps 7-17 were then sent without repeating 1-6.
+
+**Not verified:** Swagger UI in a browser (still only the spec and the same HTTP requests); the full `docker compose run --rm test` was not re-run after this change (unit tests and `OpenApiSpecIT` were; no other test reads the spec).
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** none new; the D7-1 code now does what D7-1 says ("no example for `Idempotency-Key`").

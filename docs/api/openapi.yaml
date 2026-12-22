@@ -43,7 +43,6 @@ paths:
         required: false
         schema:
           type: string
-          example: golf-2027-01-05-0900
           pattern: "[A-Za-z0-9-]{1,64}"
       requestBody:
         content:
