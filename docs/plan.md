@@ -148,6 +148,8 @@ In this order: T6.1 technician shifts (OQ-11); T6.2 `Idempotency-Key` (OQ-18); T
 | T7.4 | Final check on a clean clone: `./mvnw verify`, `docker compose up --build`, cURL examples |
 | T7.5 | Record the 5-10 minute video; reply to the recruiter with the repo and video links |
 
+**Status 2026-12-22:** T7.1 done. T7.2 done; the AI Collaboration Narrative was drafted by the AI at the tech lead's request and waits for the tech lead's review. T7.3 done (requirements.md section 3 ticked with links; open ai-log items listed in the Phase 7 entry for the tech lead). T7.4 done on a clean clone from GitHub (`9028fba`): `docker compose run --rm test`, `docker compose up --build`, the Postman collection and the README quick start (the local-JDK `./mvnw verify` was not run: the host JDK is 17, P-7 makes Docker the supported path). Added at the tech lead's request: [manual-testing.md](manual-testing.md) and a Postman collection. T7.5 open (tech lead).
+
 ---
 
 ## 5. Schedule
