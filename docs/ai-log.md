@@ -761,7 +761,7 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 - `booking/web/TryItOutExamples`: also removes the example of the `Idempotency-Key` schema (and its "example set" flag, so swagger-core does not write `example: null`); javadoc says why. The Phase 6 controller annotation is unchanged.
 - `TryItOutExamplesTest.customise`: the header in the test now carries a schema example, as in the controller, and the test asserts that it is gone.
 - `docs/api/openapi.yaml` regenerated: one line less (`example: golf-2027-01-05-0900` under the header schema); the pattern and the description stay.
-- `CLAUDE.md` (D7-1) and this entry. Committed and pushed to PR #19 by the AI at the tech lead's request (P-10 exception, under the tech lead's git identity).
+- `CLAUDE.md` (D7-1) and this entry. Committed and pushed by the AI at the tech lead's request (P-10 exception, under the tech lead's git identity). The request was "push to PR #19", but #19 had been merged a few minutes before, so the commit went to `main` in a new PR, #20.
 
 **AI's own verification:**
 - Regenerate command from the `OpenApiSpecIT` javadoc: exit 0; the diff of `openapi.yaml` is that one line.
