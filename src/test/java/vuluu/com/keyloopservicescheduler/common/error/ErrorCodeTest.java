@@ -33,11 +33,11 @@ class ErrorCodeTest {
   static final Map<Category, List<ErrorCode>> EXPECTED = Map.of(
       VALIDATION, List.of(ErrorCode.INVALID_REQUEST, ErrorCode.START_TIME_NOT_ON_GRID),
       NOT_FOUND, List.of(ErrorCode.NOT_FOUND),
-      CONFLICT, List.of(ErrorCode.NOT_BOOKABLE),
+      CONFLICT, List.of(ErrorCode.NOT_BOOKABLE, ErrorCode.APPOINTMENT_ALREADY_CANCELLED),
       CONFLICT_REASON, List.of(ErrorCode.NO_QUALIFIED_TECHNICIAN_AVAILABLE, ErrorCode.NO_BAY_AVAILABLE,
           ErrorCode.VEHICLE_ALREADY_BOOKED, ErrorCode.SLOT_TAKEN_CONCURRENTLY),
       BUSINESS_RULE, List.of(ErrorCode.START_TIME_IN_PAST, ErrorCode.START_TIME_BEYOND_HORIZON,
-          ErrorCode.OUTSIDE_OPENING_HOURS),
+          ErrorCode.OUTSIDE_OPENING_HOURS, ErrorCode.APPOINTMENT_ALREADY_STARTED),
       INTERNAL, List.of(ErrorCode.INTERNAL_ERROR));
 
   @Test
@@ -122,5 +122,15 @@ class ErrorCodeTest {
   void resourceLabels() {
     assertThat(Arrays.stream(Resource.values()).map(Resource::toString))
         .containsExactly("Dealership", "Service type", "Vehicle", "Appointment");
+  }
+
+  @Test
+  @DisplayName("OQ-19/T4.1: cancel codes: already cancelled is 409, already started is 422, catalogue messages")
+  void cancelCodes() {
+    assertThat(ErrorCode.APPOINTMENT_ALREADY_CANCELLED.status()).isEqualTo(HttpStatus.CONFLICT);
+    assertThat(ErrorCode.APPOINTMENT_ALREADY_STARTED.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+    assertThat(ErrorCode.APPOINTMENT_ALREADY_CANCELLED.format(7L)).isEqualTo("Appointment 7 is already cancelled");
+    assertThat(ErrorCode.APPOINTMENT_ALREADY_STARTED.format(7L, java.time.Instant.parse("2027-01-05T09:00:00Z")))
+        .isEqualTo("Appointment 7 has already started (start 2027-01-05T09:00:00Z)");
   }
 }

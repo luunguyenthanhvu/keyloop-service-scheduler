@@ -1,7 +1,10 @@
 package vuluu.com.keyloopservicescheduler.common.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -21,6 +24,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import vuluu.com.keyloopservicescheduler.common.web.dto.StartTimeResponse;
 
 /** The single error mapper (OQ-22, P-9): RFC 9457 ProblemDetail with a {@code code}, and no internal details leak. */
 class ApiExceptionHandlerTest {
@@ -56,6 +60,40 @@ class ApiExceptionHandlerTest {
       assertThat(p.getProperties())
           .containsEntry("reasons", List.of("NO_QUALIFIED_TECHNICIAN_AVAILABLE"))
           .doesNotContainKey("conflictingAppointmentId");
+    }
+
+    @Test
+    @DisplayName("OQ-6/T4.4/D4-5: suggestions are rendered as given, keeping every other 409 property")
+    void notBookableWithSuggestions() {
+      List<StartTimeResponse> suggestions = List.of(new StartTimeResponse(
+          Instant.parse("2027-01-05T10:00:00Z"), Instant.parse("2027-01-05T11:00:00Z"),
+          OffsetDateTime.parse("2027-01-05T10:00Z"), OffsetDateTime.parse("2027-01-05T11:00Z")));
+      ProblemDetail p = handler.handleBusiness(BusinessException.notBookable(
+          List.of(ErrorCode.VEHICLE_ALREADY_BOOKED), 42L).withSuggestedStartTimes(suggestions)).getBody();
+
+      assertThat(p.getProperties())
+          .containsEntry("code", "NOT_BOOKABLE")
+          .containsEntry("reasons", List.of("VEHICLE_ALREADY_BOOKED"))
+          .containsEntry("conflictingAppointmentId", 42L)
+          .containsEntry("suggestedStartTimes", suggestions);
+    }
+
+    @Test
+    @DisplayName("D4-5: nothing found -> suggestedStartTimes is [], never absent")
+    void notBookableWithNoSuggestions() {
+      ProblemDetail p = handler.handleBusiness(BusinessException.notBookable(
+          List.of(ErrorCode.NO_BAY_AVAILABLE), null).withSuggestedStartTimes(List.of())).getBody();
+
+      assertThat(p.getProperties()).containsEntry("suggestedStartTimes", List.of());
+    }
+
+    @Test
+    @DisplayName("D4-5: only NOT_BOOKABLE may carry suggestions; a 422 or 404 has no suggestedStartTimes property")
+    void suggestionsOnlyOnNotBookable() {
+      assertThatThrownBy(() -> new BusinessException(ErrorCode.START_TIME_IN_PAST).withSuggestedStartTimes(List.of()))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThat(handler.handleBusiness(new BusinessException(ErrorCode.START_TIME_IN_PAST)).getBody().getProperties())
+          .doesNotContainKey("suggestedStartTimes");
     }
 
     @Test

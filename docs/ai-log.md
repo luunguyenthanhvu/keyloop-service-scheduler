@@ -424,3 +424,107 @@ One entry per work session, newest at the bottom. This feeds the README "AI Coll
 **What I changed/rejected:** _to be filled by the tech lead_
 
 **Decisions made:** tech lead approved D3-4 (random replacement, at most 10 attempts).
+
+## 2026-12-22: Phase 4 cancel, day availability, suggested start times (issue #7)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Branch `feat/p4-cancel-availability` from `origin/main` at `2a0f18b` (PR #15 merged). Handed over as files; the tech lead then asked the AI to commit and push the branch for review (exception to P-10, as in Phase 3: GitHub is blocked on the tech lead's work computer). No PR opened by the AI.
+
+**Delegated:** the Phase 4 brief (T4.1-T4.4): step 0 (read docs and Phase 3 code, propose the F2 option, checklist with answers to D4-1..D4-6), then, after the tech lead's "go", the full implementation with tests, flows F3-F5, mutation checks and a cURL demo.
+
+**AI produced:**
+- Step 0: F2 option (a) recommended; checklist agreeing with D4-1..D4-6, with additions: a cancel test hook (otherwise mutation check 2 cannot fail), the overlap rule's unavoidable Java copy guarded by a two-way T4.3, a short-circuit for D4-6, and a new decision D4-7 (existing responses carry local time without offset, ambiguous on a DST fall-back day).
+- T4.1: `POST /api/v1/appointments/{id}/cancel`, `CancellationService` (row lock, 404 -> 409 -> 422), codes `APPOINTMENT_ALREADY_CANCELLED` / `APPOINTMENT_ALREADY_STARTED`, `cancelledAt` on `AppointmentResponse`, test hook `BookingAttemptListener.afterCancelLock`.
+- T4.2: `GET /api/v1/dealerships/{id}/availability`, `AvailabilityController` (booking/web), `AvailabilityService`, `SlotFinder` (candidates from `SlotGrid` + `BookingRules.isWithinWindow` + `BookingRules.fitsOneInterval`, extracted from the existing checks; one busy-time query per resource type per day; overlap in memory with `TimeSlot.overlaps`). `BookingService` now reads duration and opening hours through `SlotFinder`.
+- T4.4: `suggestedStartTimes` on every NOT_BOOKABLE, added in one place in `BookingService.book`, fresh read-only transaction; `BusinessException.withSuggestedStartTimes`.
+- Tests: `SlotFinderTest`, `CancelApiIT`, `CancelConcurrencyIT`, `AvailabilityApiIT` (incl. T4.3), `SuggestionsApiIT`, `F3FlowIT`, `F4FlowIT`, `F5FlowIT`; new cases in `ErrorCodeTest`, `ApiExceptionHandlerTest`, `AppointmentMapperTest`, `BookingConcurrencyIT`; `AppointmentApiIT` 409 helpers now also require `suggestedStartTimes` (stronger, nothing weakened).
+- Docs: flows f3/f4/f5, f1 (409 carries suggestions, F2 note), c4-3, plan.md rule 9 amendment (F2), CLAUDE.md (rule 8c exception, repo state, D4-1..D4-7), OQ-23 note (query cost).
+
+**AI's own verification:**
+- `./mvnw verify` (host JDK 21, Testcontainers PostgreSQL 16): surefire `Tests run: 190, Failures: 0`, failsafe `Tests run: 101, Failures: 0`, BUILD SUCCESS (baseline before Phase 4: 168 / 65).
+- `BookingConcurrencyIT` + `CancelConcurrencyIT` 5 runs in a row: all green.
+- T4.3 books every quarter hour of a day (96) on fresh data and asserts 201 if and only if listed.
+- Mutation 1 (opening-interval rule removed from `SlotFinder`): 6 `SlotFinderTest` and 9 `AvailabilityApiIT` failures; with the size guard relaxed the core T4.3 assertion alone reports 140 `listed=true booking=422` mismatches. Files restored.
+- Mutation 2a (no row lock) and 2b (no status check): `CancelConcurrencyIT` fails with `[200, 200]`; 2b also fails 2 `CancelApiIT` tests. Files restored.
+- cURL demo on the seed (refused booking with suggestions -> book a suggestion 201 -> cancel -> the start is listed again), then `docker compose down -v`.
+- All Mermaid diagrams in `docs/architecture` parse with the `mermaid` npm package.
+
+**Issues / surprises:**
+- Docker Hub answered 429 for `eclipse-temurin`, so `docker compose run --rm test` and `docker compose up --build` could not build the image. Tests ran with `./mvnw verify` on the host; the demo ran with `./mvnw spring-boot:run -Dspring-boot.run.profiles=demo` (compose `postgres` only).
+- The demo showed the cancel body with nanosecond `cancelledAt` while the database keeps microseconds (the GET differed). Fixed by truncating to microseconds; re-checked with cURL. Not caught by tests because the test clock has zero nanoseconds.
+- The first versions of f3/f4/f5 had `;` inside Mermaid messages (the Phase 3 F1 bug again); found by the parse check and fixed.
+- "Today's starts before now are not listed" is tested in `SlotFinderTest` only: the API tests share one fixed clock at midnight.
+
+**Not verified:** rendering on GitHub; the Docker image build and `docker compose run --rm test` (Docker Hub rate limit); the autumn DST day at API level (beyond the fixed clock's horizon, covered in `SlotFinderTest`); suggestions query count measured (stated from the code, not counted).
+
+**What I changed/rejected:** (filled by the AI at the tech lead's request, from his decisions in the session)
+- F2: chose option (a): F2 stays inside F1 as F1.8a-F1.8f, `BookingConcurrencyIT` is its flow test.
+- D4-7: approved the AI's new decision: `OffsetDateTime` local times in the new shapes only; `AppointmentResponse` unchanged.
+- Approved the checklist: D4-1..D4-6 as recommended, the additive `cancelledAt`, the cancel test hook `afterCancelLock`.
+- Required: follow the cut order, do not cut or weaken any test without asking. Result: nothing cut; two 409-body tests only made stricter.
+- Asked the AI to commit, push and open PR #16 (P-10 exception).
+- Review of PR #16 (next entry): rejected the mixed `SlotFinder` (reads + computation) and the edits to Phase 3 code without a clear reason, which led to `SchedulingDataLoader` (R4-1); rejected `List<?>` in `BusinessException`, asking for a real DTO (R4-3); asked for API-level tests of the cases covered only by unit tests; kept `cancelledAt: null` (R4-2).
+
+**Decisions made:** tech lead chose F2 option (a) and D4-7 (offset local times in new shapes), and approved the checklist (D4-1..D4-6 as recommended, `cancelledAt`, cancel test hook).
+
+## 2026-12-22: Phase 4 review round on PR #16: data loader, shared DTO, API tests for the gaps
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Same branch, pushed to PR #16 at the tech lead's request (P-10 exception).
+
+**Delegated:** the tech lead's review of PR #16:
+1. Run `docker compose run --rm test`, or he adds the evidence himself.
+2. Why fix `cancelledAt`?
+3. Code organisation: data access belongs apart from the computation, and why was old code changed?
+4. Why is `cancelledAt` null?
+5. Use a DTO instead of `List<?>`, which also matters for a future UI.
+6. Test the two APIs properly at API level.
+7. Fill "What I changed/rejected".
+
+**AI produced:**
+- Answers: (2) the cancel body showed nanoseconds while PostgreSQL stores microseconds, so a client saw two different `cancelledAt` values for one cancellation; (3) Phase 3 code was changed to keep one copy of the duration and opening-hour lookups (D4-3) and to share the `BookingRules` predicates, with behaviour unchanged; (4) the appointment is not cancelled, and the key stays so the response shape is stable. Options for 3/4/5 put to the tech lead; he chose R4-1, R4-2, R4-3 (CLAUDE.md).
+- R4-1: `SchedulingDataLoader` (all reads: search inputs with 404s, duration, opening hours, per-day busy times); `SlotFinder` only computes; records `SlotSearch`, `DayLoad`; `BookingService` and `AvailabilityService` use the loader.
+- R4-3: `StartTimeResponse` moved to `common/web/dto`; `BusinessException` typed `List<StartTimeResponse>`; ArchUnit rule `commonDoesNotSeeFeatures`.
+- Tests: `TestClock` (adjustable, reset before each test) replaces the fixed clock bean; Hibernate statistics in the API tests (`statementsFor`). New: `AvailabilityApiIT` today-before-now, fall-back day 2027-10-31 through the API (both 01:30 starts book), statement counts; `CancelApiIT` started-by-the-clock, `cancelledAt` body equals GET with a nanosecond clock; `SuggestionsApiIT` +3 statements per extra open day.
+- Docs: f1, f4, f5 (loader participant, measured counts), c4-3, CLAUDE.md.
+
+**AI's own verification:**
+- `./mvnw verify` (host JDK 21, Testcontainers PostgreSQL 16): surefire `Tests run: 191, Failures: 0`, failsafe `Tests run: 107, Failures: 0`, BUILD SUCCESS (was 190 / 101).
+- `BookingConcurrencyIT` + `CancelConcurrencyIT`: 5 runs in a row green.
+- Statement counts (Hibernate statistics): listing a closed day 5, an open day with `vehicleId` 8 (+3: technicians, bays, vehicle), without `vehicleId` 6; the suggestion walk adds exactly 3 per extra open day loaded (16 -> 19). D4-6 / OQ-23 numbers are now measured, not only read from the code.
+- Mutation: `cancelledAt` without the microsecond truncation -> `CancelApiIT.cancelledAtMatchesGet` fails (`expected ...123456Z but was ...123456789Z`). Restored.
+- All Mermaid diagrams in `docs/architecture` parse.
+
+**Issues / surprises:**
+- Docker Hub still answered 429 for `eclipse-temurin:21-jre`; `21-jdk` pulled, which is enough for the compose `test` target. `mirror.gcr.io` is not allowed by this session's network settings.
+- A first statement-count test for suggestions only asserted "< 25"; dropped as too weak, replaced by the exact "+3 per extra open day" test.
+
+**Not verified:** `docker compose run --rm test` (the Docker Hub 429 is gone for the JDK image, but inside the build container Maven cannot reach repo.maven.apache.org through this session's proxy; making it work would need proxy/CA changes to the Dockerfile that do not belong in the repo, so the tech lead runs it); `docker compose up --build` (JRE image still 429); diagram rendering on GitHub.
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** R4-1 (loader), R4-2 (`cancelledAt` null), R4-3 (shared DTO + ArchUnit rule).
+
+## 2026-12-22: Phase 4 review, Lombok constructors before merge (PR #16)
+**Tool / model:** Claude (claude.ai), Claude Opus 5.5. Pushed to PR #16 at the tech lead's request (P-10 exception).
+
+**Delegated:** the tech lead will merge PR #16 without running `docker compose run --rm test` himself (no machine available), and asked to replace the hand-written constructors with Lombok because they are too long.
+
+**AI produced:**
+- `@RequiredArgsConstructor` on the 9 Spring beans that only assigned fields: `AvailabilityChecker`, `AvailabilityService`, `BookingRules`, `BookingService`, `CancellationService`, `SchedulingDataLoader`, `SlotFinder`, `AppointmentController`, `AvailabilityController` (about 100 lines removed). Field order kept, so the generated constructors have the same parameter order as before.
+- `BookingService` and `CancellationService` built their `TransactionTemplate`s inside the constructor. These are now two beans in `common/config/TransactionConfig` (`readOnlyTx`: read-only; `readCommittedTx`: READ COMMITTED), with the same settings, injected with `@Qualifier`. `lombok.config` copies `@Qualifier` to the generated constructor parameter. Static factories `TransactionConfig.readOnly/readCommitted` let `BookingServiceTest` build the same templates on its mock.
+- Enums and `BusinessException` keep their constructors, because they do more than assign fields.
+- Fixed one javadoc line over 120 columns in `AppointmentController`.
+- Docs: CLAUDE.md (P-1 revised, R4-4, package notes), c4-3 (`common/config`).
+
+**AI's own verification:**
+- `./mvnw verify`: surefire `Tests run: 191, Failures: 0`, failsafe `Tests run: 107, Failures: 0`, BUILD SUCCESS. The test counts are unchanged, so no test was removed or altered except the `BookingServiceTest` constructor call.
+- `javap` on `CancellationService` shows `@Qualifier(value="readCommittedTx")` on the constructor parameter. The context resolves the two templates by qualifier, not by luck of parameter names.
+- `BookingConcurrencyIT` + `CancelConcurrencyIT`: 3 runs in a row green.
+
+**Issues / surprises:**
+- The first unit-test run failed because the Docker daemon of the AI session had stopped (Testcontainers), not because of the change. It passed after a daemon restart.
+- The Dockerfile copied only `src`, so the image would have been built without `lombok.config`. A copy of the exact Docker build context (`mvnw`, `pom.xml`, `.mvn`, `src`) failed to start the context with `expected single matching bean but found 2: readOnlyTx,readCommittedTx`. Fixed by `COPY lombok.config ./` in the Dockerfile; the same build context with `lombok.config` starts (`KeyloopServiceSchedulerApplicationTests` 1/1). The image itself was not built (see Not verified).
+
+**Not verified:** `docker compose run --rm test` (the tech lead merges without it, by his decision); diagram rendering on GitHub.
+
+**What I changed/rejected:** _to be filled by the tech lead_
+
+**Decisions made:** R4-4 (Lombok `@RequiredArgsConstructor` on Spring beans, transaction templates as beans).
+

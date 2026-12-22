@@ -203,7 +203,8 @@ class AppointmentApiIT extends AbstractApiIT {
       long before = fx.appointmentCount();
       result.andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value("NOT_BOOKABLE"))
-          .andExpect(jsonPath("$.reasons", contains(reasons)));
+          .andExpect(jsonPath("$.reasons", contains(reasons)))
+          .andExpect(jsonPath("$.suggestedStartTimes").isArray());
       assertThat(fx.appointmentCount()).as("REQ-3.3: refusal writes nothing").isEqualTo(before);
       return result;
     }
@@ -354,7 +355,8 @@ class AppointmentApiIT extends AbstractApiIT {
     private ResultActions refusedWith(ResultActions result, String... reasons) throws Exception {
       return result.andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value("NOT_BOOKABLE"))
-          .andExpect(jsonPath("$.reasons", contains(reasons)));
+          .andExpect(jsonPath("$.reasons", contains(reasons)))
+          .andExpect(jsonPath("$.suggestedStartTimes").isArray());
     }
   }
 

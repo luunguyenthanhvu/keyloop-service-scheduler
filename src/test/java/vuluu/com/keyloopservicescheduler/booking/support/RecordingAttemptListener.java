@@ -7,7 +7,7 @@ import vuluu.com.keyloopservicescheduler.booking.service.ResourceClash;
 
 /**
  * Test-only {@link BookingAttemptListener} (P-3, T3.4): records every call and runs an optional hook before each
- * insert, used for the P-4 delay and for inserting a competing appointment (T3.6). Thread-safe, because the
+ * insert (and an optional delay inside each cancel, T4.1), used for the P-4 delay and for inserting a competing appointment (T3.6). Thread-safe, because the
  * natural race test calls it from several threads. {@link AbstractApiIT} resets it before every test.
  */
 public class RecordingAttemptListener implements BookingAttemptListener {
@@ -27,15 +27,25 @@ public class RecordingAttemptListener implements BookingAttemptListener {
   private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
   private final List<Clash> clashes = new CopyOnWriteArrayList<>();
   private volatile BeforeInsertHook hook = (attempt, technicianId, bayId) -> { };
+  private volatile long cancelDelayMillis;
 
   public void beforeInsertDo(BeforeInsertHook hook) {
     this.hook = hook;
+  }
+
+  /**
+   * Sleeps this long after the cancel transaction has locked and read the appointment (T4.1, D4-1), so two parallel
+   * cancels really overlap: with the row lock the second waits; without it both read CONFIRMED.
+   */
+  public void cancelDelay(long millis) {
+    this.cancelDelayMillis = millis;
   }
 
   public void reset() {
     attempts.clear();
     clashes.clear();
     hook = (attempt, technicianId, bayId) -> { };
+    cancelDelayMillis = 0;
   }
 
   public List<Attempt> attempts() {
@@ -62,5 +72,17 @@ public class RecordingAttemptListener implements BookingAttemptListener {
   @Override
   public void onClash(int attempt, ResourceClash clash) {
     clashes.add(new Clash(attempt, clash));
+  }
+
+  @Override
+  public void afterCancelLock(long appointmentId) {
+    if (cancelDelayMillis > 0) {
+      try {
+        Thread.sleep(cancelDelayMillis);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(e);
+      }
+    }
   }
 }

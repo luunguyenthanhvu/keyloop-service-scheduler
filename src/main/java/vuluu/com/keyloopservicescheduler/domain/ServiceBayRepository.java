@@ -38,4 +38,22 @@ public interface ServiceBayRepository extends JpaRepository<ServiceBay, Long> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select b from ServiceBay b where b.id = :id")
   Optional<ServiceBay> lockById(@Param("id") long id);
+
+  /**
+   * Day load for the slot engine (OQ-7, T4.2, D4-3): every bay of the dealership of the required type (same filter as
+   * {@link #findFreeIds}), joined with its CONFIRMED appointments overlapping {@code [from, to)} (P-2 overlap).
+   */
+  @Query("""
+      select new vuluu.com.keyloopservicescheduler.domain.BusyTime(b.id, a.startAt, a.endAt)
+      from ServiceBay b
+      left join Appointment a on a.serviceBay = b
+        and a.status = vuluu.com.keyloopservicescheduler.domain.AppointmentStatus.CONFIRMED
+        and a.startAt < :to and a.endAt > :from
+      where b.dealership.id = :dealershipId and b.bayType = :bayType
+      order by b.id, a.startAt""")
+  List<BusyTime> findWithBusyTimes(
+      @Param("dealershipId") long dealershipId,
+      @Param("bayType") BayType bayType,
+      @Param("from") Instant from,
+      @Param("to") Instant to);
 }

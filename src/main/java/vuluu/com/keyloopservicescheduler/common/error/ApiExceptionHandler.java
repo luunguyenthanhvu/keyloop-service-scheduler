@@ -18,7 +18,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 /**
  * The single error mapper (OQ-22): RFC 9457 {@code ProblemDetail}, always with a machine-readable {@code code}.
  * Codes, groups, statuses and message texts all come from {@link ErrorCode}; this class only renders them.
- * 409 also carries {@code reasons} and, for VEHICLE_ALREADY_BOOKED, {@code conflictingAppointmentId}. Spring MVC's own
+ * 409 NOT_BOOKABLE also carries {@code reasons}, {@code suggestedStartTimes} (OQ-6, D4-5) and, for
+ * VEHICLE_ALREADY_BOOKED, {@code conflictingAppointmentId}. Spring MVC's own
  * errors (validation, unreadable body, type mismatch, unknown route, 405...) keep Spring's problem details and get a
  * {@code code} added in {@link #handleExceptionInternal}.
  */
@@ -36,6 +37,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
     if (e.conflictingAppointmentId() != null) {
       problem.setProperty("conflictingAppointmentId", e.conflictingAppointmentId());
+    }
+    if (e.suggestedStartTimes() != null) {
+      problem.setProperty("suggestedStartTimes", e.suggestedStartTimes());
     }
     return ResponseEntity.status(e.code().status()).body(problem);
   }

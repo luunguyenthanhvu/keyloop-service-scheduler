@@ -206,6 +206,31 @@ class BookingConcurrencyIT extends AbstractApiIT {
           .as("OQ-20 the competitor's id").isEqualTo(competitor.get());
       assertThat(attempts.attempts()).as("OQ-20 no retry: attempt count = 1").hasSize(1);
       assertThat(attempts.clashes()).containsExactly(new Clash(1, ResourceClash.VEHICLE));
+      assertThat((List<String>) JsonPath.read(r.getContentAsString(), "$.suggestedStartTimes[*].startTime"))
+          .as("D4-5/F5 the race-path vehicle clash also carries suggestions, avoiding the vehicle's new appointment")
+          .containsExactly("2027-01-05T10:00:00Z", "2027-01-05T10:15:00Z", "2027-01-05T10:30:00Z");
+    }
+
+    @Test
+    @DisplayName("T4.4/D4-5/F5: a forced SLOT_TAKEN_CONCURRENTLY also carries suggestedStartTimes, computed after the "
+        + "loop, and booking the first one succeeds")
+    void raceCarriesSuggestions() throws Exception {
+      long tech = fx.technician("Only technician", fx.generalSkill);
+      fx.bay("Bay 1", "GENERAL");
+      long bay2 = fx.bay("Bay 2", "GENERAL");
+      competitorBeforeFirstAttempt(tech, bay2, fx.vehicle2);
+
+      MockHttpServletResponse r = book(fx.vehicle1, fx.oil, fx.london, START).andReturn().getResponse();
+
+      assertThat((List<String>) JsonPath.read(r.getContentAsString(), "$.reasons"))
+          .containsExactly("SLOT_TAKEN_CONCURRENTLY");
+      List<String> suggested = JsonPath.read(r.getContentAsString(), "$.suggestedStartTimes[*].startTime");
+      assertThat(suggested).as("F5 the technician is busy 09:00-10:00 now, so the next three start at 10:00")
+          .containsExactly("2027-01-05T10:00:00Z", "2027-01-05T10:15:00Z", "2027-01-05T10:30:00Z");
+
+      attempts.reset();
+      assertThat(book(fx.vehicle1, fx.oil, fx.london, suggested.getFirst()).andReturn().getResponse().getStatus())
+          .as("F5 the first suggestion books").isEqualTo(201);
     }
 
     /** Commits a CONFIRMED appointment for the same slot (own auto-commit statement) just before attempt 1. */

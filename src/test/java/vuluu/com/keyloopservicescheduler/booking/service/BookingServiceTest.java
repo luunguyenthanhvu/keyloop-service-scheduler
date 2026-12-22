@@ -45,6 +45,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import vuluu.com.keyloopservicescheduler.common.config.TransactionConfig;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.AppointmentResponse;
 import vuluu.com.keyloopservicescheduler.booking.web.dto.CreateAppointmentRequest;
 import vuluu.com.keyloopservicescheduler.common.error.BusinessException;
@@ -100,14 +101,22 @@ class BookingServiceTest {
 
   @BeforeEach
   void setUp() {
+    BookingRules rules = new BookingRules(Clock.fixed(NOW, ZoneOffset.UTC));
+    // Real data loader and slot engine on the same mocks: duration and opening hours come from the loader (D4-3);
+    // the busy-time queries are unstubbed (empty), so every NOT_BOOKABLE here gets suggestedStartTimes [] (T4.4 is
+    // tested at API level). Transaction templates with the production settings, on the mocked manager.
+    SchedulingDataLoader loader = new SchedulingDataLoader(dealerships, serviceTypes, vehicles, openingHours, overrides,
+        technicians, bays, appointments);
     service = new BookingService(dealerships, serviceTypes, vehicles, customers, technicians, bays, appointments,
-        openingHours, overrides, new BookingRules(Clock.fixed(NOW, ZoneOffset.UTC)), availability,
-        new ByIdCandidateOrdering(), new AppointmentMapper(), listener, txManager);
+        loader, new SlotFinder(loader, rules), rules, availability,
+        new ByIdCandidateOrdering(), new AppointmentMapper(), listener,
+        TransactionConfig.readOnly(txManager), TransactionConfig.readCommitted(txManager));
 
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
     when(dealerships.findById(1L)).thenReturn(Optional.of(london));
     when(serviceTypes.findById(10L)).thenReturn(Optional.of(oil));
     when(vehicles.findById(20L)).thenReturn(Optional.of(car));
+    when(vehicles.existsById(20L)).thenReturn(true);
     when(overrides.findById(any())).thenReturn(Optional.empty());
     when(openingHours.findByDealershipId(1L)).thenReturn(List.of(
         hours(london, DayOfWeek.MONDAY, "08:00", "17:00"),

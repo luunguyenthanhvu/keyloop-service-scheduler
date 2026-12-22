@@ -61,6 +61,19 @@ public final class BookingFixture {
     return id;
   }
 
+  /** Replaces every opening interval of the dealership; each entry is {@code {day 1..7, "HH:MM", "HH:MM"}} (OQ-3). */
+  public void openingHours(long dealership, Object[]... intervals) {
+    jdbc.update("DELETE FROM dealership_opening_hours WHERE dealership_id = ?", dealership);
+    for (Object[] i : intervals) {
+      jdbc.update("INSERT INTO dealership_opening_hours (dealership_id, day_of_week, opens, closes) "
+          + "VALUES (?, ?, ?::time, ?::time)", dealership, i[0], i[1], i[2]);
+    }
+  }
+
+  public static Object[] open(int day, String opens, String closes) {
+    return new Object[] {day, opens, closes};
+  }
+
   public long technician(String name, long... skills) {
     return technicianAt(london, name, skills);
   }
@@ -101,6 +114,10 @@ public final class BookingFixture {
   public long cancelled(long technician, long bay, long vehicle, String start, String end) {
     return appointment(london, technician, bay, vehicle, start, end, "CANCELLED",
         Timestamp.from(FixedClockTestConfig.NOW));
+  }
+
+  public String statusOf(long appointment) {
+    return jdbc.queryForObject("SELECT status FROM appointment WHERE id = ?", String.class, appointment);
   }
 
   public long appointmentCount() {

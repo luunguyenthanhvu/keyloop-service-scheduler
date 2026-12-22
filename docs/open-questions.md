@@ -355,6 +355,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A.** Optionally add a small concurrency test as evidence.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** The design doc states an assumed scale (~500 dealerships, ~10 bays and ~15 technicians each, a few bookings per second at peak). Evidence: indexes behind the overlap rules and the concurrency tests; no load test.
+**Note (2026-12-22, Phase 4, D4-6):** day listing = 3 queries per open day plus about 5 lookups; 409 suggestions walk day by day, so at most 3 × 91 = 273 queries when nothing is free for the whole 90-day window (usually 3); a dealership with no qualified technician or no bay of the type stops after the first open day. A range query (3 queries for the whole window, ~10k rows at the assumed scale) is a possible later optimisation, not needed now.
 
 ### OQ-24 Observability scope
 **Why it matters.** The design doc must give an observability strategy. Implementation depth is our choice.

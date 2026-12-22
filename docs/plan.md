@@ -20,7 +20,7 @@
 8. **Architecture docs** ([architecture/](architecture/)). (a) Agents read `docs/architecture/` before writing code. (b) A PR that changes structure (tables, keys, constraints, containers, packages) or a flow updates the affected diagram in the same PR. (c) Flows F1..F5 each get a Mermaid `sequenceDiagram` with numbered steps `Fx.y`, drawn in the phase that implements the flow, and exactly one test `FxFlowIT` (MockMvc + Testcontainers) that asserts step by step.
 9. **Flows F1..F5** (defined 2026-12-21, tech lead Q8):
    - **F1 Create booking** (Phase 2): `POST /api/v1/appointments`, validation, rules, availability check, insert, `201` + `Location`; then `GET` by id.
-   - **F2 Lost race and retry** (Phase 3): exclusion violation 23P01, constraint name, replace the clashing resource, max 10 attempts (was 3; D3-4, 2026-12-22).
+   - **F2 Lost race and retry** (Phase 3): exclusion violation 23P01, constraint name, replace the clashing resource, max 10 attempts (was 3; D3-4, 2026-12-22). **Amended 2026-12-22 (Phase 4 step 0, tech lead option a):** F2 has no entry point of its own, so it is drawn inside F1 as steps F1.8a-F1.8f ([architecture/flows/f1-create-booking.md](architecture/flows/f1-create-booking.md)), and `BookingConcurrencyIT` is its flow test. This is the one exception to rule 8c's "one diagram and exactly one `FxFlowIT` per flow"; there is no `f2-*.md` and no `F2FlowIT`.
    - **F3 Cancel** (Phase 4): `POST /api/v1/appointments/{id}/cancel`.
    - **F4 Day availability** (Phase 4): `GET /api/v1/dealerships/{id}/availability`.
    - **F5 Suggested start times** (Phase 4): `suggestedStartTimes` in the 409 body.

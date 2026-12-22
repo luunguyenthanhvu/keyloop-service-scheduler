@@ -1,6 +1,7 @@
 package vuluu.com.keyloopservicescheduler.booking.service;
 
 import java.util.List;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import vuluu.com.keyloopservicescheduler.domain.AppointmentRepository;
 import vuluu.com.keyloopservicescheduler.domain.BayType;
@@ -15,18 +16,12 @@ import vuluu.com.keyloopservicescheduler.domain.TechnicianRepository;
  * clash BookingService calls the single-resource queries again in a fresh transaction (D3-1, Phase 3).
  */
 @Component
+@RequiredArgsConstructor
 public class AvailabilityChecker {
 
   private final TechnicianRepository technicians;
   private final ServiceBayRepository bays;
   private final AppointmentRepository appointments;
-
-  public AvailabilityChecker(
-      TechnicianRepository technicians, ServiceBayRepository bays, AppointmentRepository appointments) {
-    this.technicians = technicians;
-    this.bays = bays;
-    this.appointments = appointments;
-  }
 
   /** BR-7 qualified technician (OQ-9, OQ-11), BR-8 bay of the required type (OQ-10), BR-9 vehicle (OQ-20). */
   public AvailabilityResult check(long dealershipId, ServiceType serviceType, long vehicleId, TimeSlot slot) {
