@@ -277,15 +277,19 @@ class BookingMetricsIT extends AbstractApiIT {
   }
 
   @Test
-  @DisplayName("D5-4/D5-5: booking tag values never contain ids: only the documented bounded values")
+  @DisplayName("D5-4/D5-5/D6-6: booking tag values never contain ids: only the documented bounded values (Phase 6: "
+      + "result replayed)")
   void tagValuesAreBounded() throws Exception {
     fx.technician("Tech", fx.generalSkill);
     fx.bay("Bay", "GENERAL");
     book(fx.vehicle1, fx.oil, fx.london, TUE_0900);
     book(fx.vehicle1, fx.oil, fx.london, TUE_0900);
     book(fx.vehicle1, fx.oil, 999_999, TUE_0900);
+    bookWithKey("metrics-key-1", fx.vehicle1, fx.oil, fx.london, "2027-01-05T11:00:00Z");
+    bookWithKey("metrics-key-1", fx.vehicle1, fx.oil, fx.london, "2027-01-05T11:00:00Z");
 
-    Pattern result = Pattern.compile("confirmed|not_bookable|rejected|error");
+    // Phase 6, D6-6 (changed on purpose): result gains `replayed`; the key itself never becomes a tag value.
+    Pattern result = Pattern.compile("confirmed|replayed|not_bookable|rejected|error");
     Pattern reason = Pattern.compile("none|[A-Z_]+(\\+[A-Z_]+)*");
     Pattern resource = Pattern.compile("technician|bay|vehicle|deadlock");
     List<Meter> meters = registry.getMeters().stream().filter(m -> m.getId().getName().startsWith("booking.")).toList();

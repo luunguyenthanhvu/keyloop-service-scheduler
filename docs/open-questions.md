@@ -20,14 +20,14 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 | OQ-8 | How technician and bay are chosen | C | System assigns, deterministic order | DECIDED |
 | OQ-9 | Qualification model | C | Service type requires one skill; technician has many | DECIDED |
 | OQ-10 | Bay capabilities | C | Bay type must match the service type | DECIDED |
-| OQ-11 | Technician working time and absences | C | Available during opening hours; no absences | DECIDED (provisional) |
+| OQ-11 | Technician working time and absences | C | Weekly shifts per technician (Phase 6); no rows = opening hours; no absences | DECIDED, shifts implemented (Phase 6) |
 | OQ-12 | Resource scope | C | Bay and technician belong to one dealership; one of each per appointment | DECIDED |
-| OQ-13 | Where customers and vehicles come from | S | Seeded, with minimal create endpoints | DECIDED |
+| OQ-13 | Where customers and vehicles come from | S | Seeded; create endpoints cut in Phase 6 (future extension) | DECIDED, seeded only |
 | OQ-14 | Who is the user; customer identification | C | Customer derived from the vehicle's owner | DECIDED |
 | OQ-15 | Reference data management | S | Seeded by migrations; read-only endpoints | DECIDED |
 | OQ-16 | Booking flow and statuses | C | Single synchronous call; `CONFIRMED` / `CANCELLED` | DECIDED |
 | OQ-17 | Concurrency and double booking | C | DB exclusion constraints only; retry per transaction | DECIDED |
-| OQ-18 | Idempotency | C | Optional `Idempotency-Key` header | DECIDED |
+| OQ-18 | Idempotency | C | Optional `Idempotency-Key` header | DECIDED, implemented (Phase 6) |
 | OQ-19 | Cancellation and rescheduling | S | Cancel in scope; reschedule out | DECIDED |
 | OQ-20 | Same vehicle in overlapping appointments | C | Reject | DECIDED |
 | OQ-21 | Booking window | C | Reject past starts; 90-day horizon | DECIDED |
@@ -187,6 +187,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: A.**
 **Status: DECIDED (2026-12-21)**  
 **Decision:** **Provisional:** A. Technicians are available whenever their dealership is open (OQ-3 intervals); no shifts or absences, stated as an assumption. NICE-TO-HAVE if time remains: weekly technician shifts (`technician_shift`), where the appointment must also fit inside the technician's shift. Absences on specific dates are a future extension.
+**Phase 6 (2026-12-22, D6-1..D6-3):** the NICE-TO-HAVE is implemented. Table `technician_shift` (V2): weekly local-time intervals per technician, on the 15-minute grid, no overlap. A technician without rows works the opening hours (so existing data is unchanged); once a technician has rows, a day without a row is off. The appointment must fit inside one shift; off shift counts as "not available" (reason `NO_QUALIFIED_TECHNICIAN_AVAILABLE`). Checked by the application only. Absences remain a future extension.
 
 ### OQ-12 Resource scope
 **Why it matters.** It defines the candidate set: can a technician from another site be booked, and can a job be split across people or bays?
@@ -217,6 +218,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: B**, VIN unique.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** Seeded customers and vehicles are MUST; `POST` create endpoints are NICE-TO-HAVE. VIN UNIQUE, 17 characters, no I, O or Q (CHECK).
+**Phase 6 (2026-12-22):** the create endpoints (T6.3, designed as D6-7/D6-8) were cut by the tech lead to keep the deadline; customers and vehicles come from the seed only. Moved to future extensions, together with keeping the VIN out of Hibernate's SQL error log lines once an endpoint can produce a duplicate VIN.
 
 ### OQ-14 Who is the user; customer identification
 **Why it matters.** The request names the vehicle but the record must also hold the customer. The customer may be the owner, or whoever the advisor is booking for.
@@ -288,6 +290,7 @@ Each question lists why it matters, options with trade-offs, and a **recommendat
 **Recommendation: B.** If time runs short, C plus a documented note.
 **Status: DECIDED (2026-12-21)**  
 **Decision:** `Idempotency-Key` header is NICE-TO-HAVE (same key + same body -> original 201; different body -> 422). MUST fallback: OQ-20 makes a retried duplicate a 409 that names the existing appointment.
+**Phase 6 (2026-12-22, D6-4..D6-6):** implemented. Table `idempotency_key` (V3), hash of the canonical request, no TTL. Only a 201 stores a key; a replay returns 201, the same `Location` and `Idempotent-Replayed: true`, with the appointment as it is now (CANCELLED after a cancel). Different request -> 422 `IDEMPOTENCY_KEY_REUSED`. Two requests with the same key at the same time: the primary key decides (the key row is the first write of the insert transaction). A twin that commits between the key lookup and the pre-check no longer turns into a 409: before any NOT_BOOKABLE leaves the service the key is read once more (D6-12, tech lead review), so the request replays (or gets 422). The OQ-20 fallback still covers requests without a key.
 
 ### OQ-19 Cancellation and rescheduling
 **Why it matters.** Not in the brief. Without cancellation, a wrong booking blocks resources for good.

@@ -284,9 +284,9 @@ class AvailabilityApiIT extends AbstractApiIT {
   class QueryCount {
 
     @Test
-    @DisplayName("OQ-7: an open day costs exactly 3 more statements than a closed day (one per resource type), "
-        + "independent of how many starts are listed")
-    void threeQueriesPerOpenDay() throws Exception {
+    @DisplayName("OQ-7/D6-2: an open day costs exactly 4 more statements than a closed day (one per resource type, "
+        + "plus the technician shifts since Phase 6), independent of how many starts are listed")
+    void fourQueriesPerOpenDay() throws Exception {
       for (int i = 1; i <= 4; i++) {
         long tech = fx.technician("Tech " + i, fx.generalSkill);
         long bay = fx.bay("Bay " + i, "GENERAL");
@@ -303,7 +303,8 @@ class AvailabilityApiIT extends AbstractApiIT {
 
       System.out.printf("OQ-7 statements: closed day %d, open day %d, open day without vehicle %d%n",
           closed, open, openNoVehicle);
-      assertThat(open - closed).as("technicians + bays + vehicle, not one query per slot").isEqualTo(3);
+      // Phase 6 (T6.1, D6-2): +1 for the shift query, made only when the day has a candidate start.
+      assertThat(open - closed).as("technicians + bays + vehicle + shifts, not one query per slot").isEqualTo(4);
       assertThat(openNoVehicle).as("no vehicle query and no vehicle lookup without vehicleId").isEqualTo(open - 2);
     }
   }

@@ -23,6 +23,8 @@ import vuluu.com.keyloopservicescheduler.domain.BusyTime;
  *       {@link BookingRules#fitsOneInterval}: the same code the booking validates with (BR-3, BR-5, BR-6).</li>
  *   <li>Resources: one {@link DayLoad} per day, then overlap per candidate in memory with {@link TimeSlot#overlaps},
  *       the Java form of the P-2 half-open rule (OQ-2).</li>
+ *   <li>Shifts (T6.1): a technician counts only if {@link TechnicianShifts#allows} the candidate, the same predicate
+ *       as the booking's pre-check and retry re-query.</li>
  * </ul>
  *
  * <p>Must run inside a transaction (read-only is enough). Results are not reservations (OQ-7).
@@ -34,23 +36,28 @@ public class SlotFinder {
   private final SchedulingDataLoader loader;
   private final BookingRules rules;
 
-  /** F4.4-F4.6: every bookable start of one local day, in time order (OQ-7, D4-4). A closed day costs no query. */
+  /**
+   * F4.4-F4.6: every bookable start of one local day, in time order (OQ-7, D4-4). A closed day costs no query; an open
+   * day costs the F4.5 load plus one query for the technician shifts (T6.1, D6-2).
+   */
   public List<TimeSlot> day(SlotSearch search, LocalDate date) {
     List<TimeSlot> candidates = candidates(search, date);
     if (candidates.isEmpty()) {
       return List.of();
     }
-    return free(candidates, load(search, candidates));
+    return free(candidates, load(search, candidates), loader.shifts(search.dealershipId()));
   }
 
   /**
    * F5.4: up to {@code limit} bookable starts strictly after {@code after}, same local day first, then the following
    * days, up to the booking horizon (OQ-6, OQ-21, D4-5, D4-6). Walks day by day with {@link #day}'s computation:
-   * at most 3 queries per open day. Stops at once if the dealership has no qualified technician or no bay of the
-   * required type at all, since no later day can change that.
+   * at most 3 queries per open day, plus one shift query for the whole walk, made at the first day with a candidate
+   * (T6.1, D6-2). Stops at once if the dealership has no qualified technician or no bay of the required type at all,
+   * since no later day can change that.
    */
   public List<TimeSlot> suggestions(SlotSearch search, Instant after, int limit) {
     List<TimeSlot> found = new ArrayList<>();
+    TechnicianShifts shifts = null;
     LocalDate last = LocalDate.ofInstant(rules.horizon(), search.zone());
     for (LocalDate date = LocalDate.ofInstant(after, search.zone());
         !date.isAfter(last) && found.size() < limit; date = date.plusDays(1)) {
@@ -64,7 +71,10 @@ public class SlotFinder {
       if (load.technicians().isEmpty() || load.bays().isEmpty()) {
         return List.of();
       }
-      for (TimeSlot slot : free(candidates, load)) {
+      if (shifts == null) {
+        shifts = loader.shifts(search.dealershipId());
+      }
+      for (TimeSlot slot : free(candidates, load, shifts)) {
         if (found.size() == limit) {
           break;
         }
@@ -99,18 +109,29 @@ public class SlotFinder {
     return loader.dayLoad(search, from, to);
   }
 
-  /**
-   * F4.6, the pure step (no database): a candidate is kept if some technician and some bay have no busy time
-   * overlapping it, and the vehicle has none (BR-7, BR-8, BR-9; OQ-2 back-to-back allowed).
-   */
+  /** {@link #free(List, DayLoad, TechnicianShifts)} when no technician has a shift row (D6-1). */
   static List<TimeSlot> free(List<TimeSlot> candidates, DayLoad load) {
+    return free(candidates, load, TechnicianShifts.NONE);
+  }
+
+  /**
+   * F4.6, the pure step (no database): a candidate is kept if some technician works during it (T6.1, the same
+   * {@link TechnicianShifts#allows} the booking uses) and has no busy time overlapping it, some bay has none, and the
+   * vehicle has none (BR-7, BR-8, BR-9; OQ-2 back-to-back allowed).
+   */
+  static List<TimeSlot> free(List<TimeSlot> candidates, DayLoad load, TechnicianShifts shifts) {
     Map<Long, List<BusyTime>> techs = byResource(load.technicians());
     Map<Long, List<BusyTime>> bayRows = byResource(load.bays());
     return candidates.stream()
-        .filter(slot -> anyResourceFree(techs, slot)
+        .filter(slot -> anyTechnicianFree(techs, shifts, slot)
             && anyResourceFree(bayRows, slot)
             && load.vehicle().stream().noneMatch(b -> busyDuring(b, slot)))
         .toList();
+  }
+
+  private static boolean anyTechnicianFree(Map<Long, List<BusyTime>> techs, TechnicianShifts shifts, TimeSlot slot) {
+    return techs.entrySet().stream().anyMatch(t -> shifts.allows(t.getKey(), slot)
+        && t.getValue().stream().noneMatch(r -> busyDuring(r, slot)));
   }
 
   private static Map<Long, List<BusyTime>> byResource(List<BusyTime> rows) {

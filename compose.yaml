@@ -2,6 +2,8 @@
 #   Run the app (demo data):  docker compose up --build      -> http://localhost:8080
 #   Stop and reset the data:  docker compose down -v         (next run starts from a clean database + seed)
 #   Run all tests:            docker compose run --rm test
+# After pulling new migrations (Phase 6 added V2, V3, V101), run `docker compose down -v` once first: a database
+# that already ran the V100 demo seed fails Flyway validation on them (docs/plan.md section 7).
 # Local development with a JDK (./mvnw spring-boot:run) starts only `postgres`
 # (spring.docker.compose.start.arguments in application.properties).
 services:
@@ -51,6 +53,9 @@ services:
     volumes:
       # Testcontainers starts sibling containers on the host daemon (Docker Desktop or Linux).
       - /var/run/docker.sock:/var/run/docker.sock
+      # OpenApiSpecIT compares the committed spec with the code (D5-7). The image holds only src, pom.xml, mvnw,
+      # .mvn and lombok.config (docs is in .dockerignore), so the spec folder is mounted, read-only (D6-11).
+      - ./docs/api:/workspace/docs/api:ro
     environment:
       # Sibling containers publish ports on the host, so reach them through the host gateway.
       TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal

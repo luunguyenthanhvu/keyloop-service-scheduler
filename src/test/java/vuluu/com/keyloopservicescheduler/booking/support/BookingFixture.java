@@ -29,8 +29,9 @@ public final class BookingFixture {
   public static BookingFixture fresh(JdbcTemplate jdbc) {
     BookingFixture f = new BookingFixture(jdbc);
     jdbc.execute("""
-        TRUNCATE appointment, technician_skill, technician, service_bay, dealership_service_duration,
-                 service_type, skill, vehicle, customer, dealership_opening_hours, dealership
+        TRUNCATE idempotency_key, appointment, technician_shift, technician_skill, technician, service_bay,
+                 dealership_service_duration, service_type, skill, vehicle, customer, dealership_opening_hours,
+                 dealership
         RESTART IDENTITY CASCADE""");
     f.london = f.dealership("London", "Europe/London");
     f.generalSkill = f.id("INSERT INTO skill (code, name) VALUES ('GEN', 'General') RETURNING id");
@@ -84,6 +85,17 @@ public final class BookingFixture {
       jdbc.update("INSERT INTO technician_skill (technician_id, skill_id) VALUES (?, ?)", id, skill);
     }
     return id;
+  }
+
+  /**
+   * Gives the technician weekly shift intervals (OQ-11, T6.1); each entry is {@code {day 1..7, "HH:MM", "HH:MM"}}, as
+   * for {@link #openingHours}. A technician never given a shift works the opening hours (D6-1).
+   */
+  public void shifts(long technician, Object[]... intervals) {
+    for (Object[] i : intervals) {
+      jdbc.update("INSERT INTO technician_shift (technician_id, day_of_week, starts, ends) "
+          + "VALUES (?, ?, ?::time, ?::time)", technician, i[0], i[1], i[2]);
+    }
   }
 
   /** Another vehicle of {@code owner}; {@code vin} must be a valid 17-character VIN (OQ-13). */

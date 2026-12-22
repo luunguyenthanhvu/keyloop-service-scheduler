@@ -28,9 +28,23 @@ paths:
     post:
       description: "Confirms the appointment only if a qualified technician and a\
         \ bay of the required type are both free for the whole duration, which the\
-        \ server computes (OQ-4). The system picks the technician and bay. A 409 lists\
-        \ every reason that applies and up to three suggestedStartTimes."
+        \ server computes (OQ-4). The system picks the technician and bay. A technician\
+        \ with weekly shifts is available only inside them. A 409 lists every reason\
+        \ that applies and up to three suggestedStartTimes. With an Idempotency-Key,\
+        \ a repeat of a successful request returns 201 again for the same appointment."
       operationId: create
+      parameters:
+      - description: "Optional (OQ-18). Same key + same request -> the original 201\
+          \ again; same key + different request -> 422 IDEMPOTENCY_KEY_REUSED. Only\
+          \ successful bookings are remembered, so after a 4xx the same key can be\
+          \ used for the corrected request. Keys do not expire yet."
+        in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+          example: golf-2027-01-05-0900
+          pattern: "[A-Za-z0-9-]{1,64}"
       requestBody:
         content:
           application/json:
@@ -74,8 +88,18 @@ paths:
                 cancelledAt: null
               schema:
                 $ref: "#/components/schemas/AppointmentResponse"
-          description: Booked
+          description: "Booked, or (with Idempotency-Key) the replay of an earlier\
+            \ successful request with the same key and body"
           headers:
+            Idempotent-Replayed:
+              description: "Present and \"true\" only on a replay. A replay returns\
+                \ the appointment as it is now (for example CANCELLED after a cancel),\
+                \ not a stored copy of the first response"
+              schema:
+                type: string
+                enum:
+                - "true"
+              style: simple
             Location:
               description: URL of the new appointment
               style: simple
@@ -93,7 +117,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Malformed request: bad JSON, missing or unknown field, no\
-            \ offset, start not on the 15-minute grid"
+            \ offset, start not on the 15-minute grid, malformed Idempotency-Key"
         "404":
           content:
             application/problem+json:
@@ -149,7 +173,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Breaks a business rule: in the past, more than 90 days ahead,\
-            \ or outside opening hours"
+            \ outside opening hours, or Idempotency-Key already used with a different\
+            \ request (IDEMPOTENCY_KEY_REUSED)"
       summary: Book a service appointment
       tags:
       - Appointments
@@ -635,6 +660,7 @@ components:
           - START_TIME_BEYOND_HORIZON
           - OUTSIDE_OPENING_HOURS
           - APPOINTMENT_ALREADY_STARTED
+          - IDEMPOTENCY_KEY_REUSED
           - INTERNAL_ERROR
           - SERVICE_UNAVAILABLE
         conflictingAppointmentId:

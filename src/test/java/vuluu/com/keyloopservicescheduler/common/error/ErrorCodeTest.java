@@ -45,7 +45,9 @@ class ErrorCodeTest {
       CONFLICT_REASON, List.of(ErrorCode.NO_QUALIFIED_TECHNICIAN_AVAILABLE, ErrorCode.NO_BAY_AVAILABLE,
           ErrorCode.VEHICLE_ALREADY_BOOKED, ErrorCode.SLOT_TAKEN_CONCURRENTLY),
       BUSINESS_RULE, List.of(ErrorCode.START_TIME_IN_PAST, ErrorCode.START_TIME_BEYOND_HORIZON,
-          ErrorCode.OUTSIDE_OPENING_HOURS, ErrorCode.APPOINTMENT_ALREADY_STARTED),
+          ErrorCode.OUTSIDE_OPENING_HOURS, ErrorCode.APPOINTMENT_ALREADY_STARTED,
+          // Phase 6, T6.2/D6-5: approved by the tech lead 2026-12-22.
+          ErrorCode.IDEMPOTENCY_KEY_REUSED),
       INTERNAL, List.of(ErrorCode.INTERNAL_ERROR),
       UNAVAILABLE, List.of(ErrorCode.SERVICE_UNAVAILABLE));
 
@@ -132,6 +134,19 @@ class ErrorCodeTest {
   void resourceLabels() {
     assertThat(Arrays.stream(Resource.values()).map(Resource::toString))
         .containsExactly("Dealership", "Service type", "Vehicle", "Appointment");
+  }
+
+  @Test
+  @DisplayName("OQ-18/T6.2/D6-5: IDEMPOTENCY_KEY_REUSED is 422 without arguments; a bad key is INVALID_REQUEST with a "
+      + "catalogue reason that does not echo the key")
+  void idempotencyCodes() {
+    assertThat(ErrorCode.IDEMPOTENCY_KEY_REUSED.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+    assertThat(ErrorCode.IDEMPOTENCY_KEY_REUSED.argumentCount()).isZero();
+    assertThat(ErrorCode.IDEMPOTENCY_KEY_REUSED.format())
+        .isEqualTo("The Idempotency-Key was already used with a different request");
+    assertThat(ErrorCode.INVALID_REQUEST.format(ErrorCode.REASON_INVALID_IDEMPOTENCY_KEY))
+        .isEqualTo("Malformed request body: header Idempotency-Key must be 1 to 64 characters, each a letter, a digit "
+            + "or '-'");
   }
 
   @Test

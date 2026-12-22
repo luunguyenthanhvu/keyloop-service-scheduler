@@ -88,6 +88,20 @@ public abstract class AbstractApiIT extends AbstractIntegrationTest {
     return mvc.perform(post("/api/v1/appointments").contentType(MediaType.APPLICATION_JSON).content(body));
   }
 
+  /** T6.2: {@link #book} with an {@code Idempotency-Key} header (OQ-18). */
+  protected ResultActions bookWithKey(String key, long vehicleId, long serviceTypeId, long dealershipId,
+      String startTime) throws Exception {
+    return postJsonWithKey(key, """
+        {"vehicleId": %d, "serviceTypeId": %d, "dealershipId": %d, "startTime": "%s"}"""
+        .formatted(vehicleId, serviceTypeId, dealershipId, startTime));
+  }
+
+  /** T6.2: {@link #postJson} with an {@code Idempotency-Key} header (OQ-18). */
+  protected ResultActions postJsonWithKey(String key, String body) throws Exception {
+    return mvc.perform(post("/api/v1/appointments").header("Idempotency-Key", key)
+        .contentType(MediaType.APPLICATION_JSON).content(body));
+  }
+
   /** F3: cancel (OQ-19). */
   protected ResultActions cancel(long appointmentId) throws Exception {
     return mvc.perform(post("/api/v1/appointments/{id}/cancel", appointmentId));

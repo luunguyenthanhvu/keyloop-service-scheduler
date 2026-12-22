@@ -30,9 +30,12 @@ import vuluu.com.keyloopservicescheduler.common.error.ErrorCode;
  * cannot fail the test, but any content change does.
  *
  * <p>Regenerate after an API change with {@code -Dopenapi.write=true}: the test writes {@value #SPEC} and then
- * passes. With Docker only (P-7), mount the folder, because the test image has the sources baked in:
- * {@code docker compose run --rm -v "$PWD/docs/api:/workspace/docs/api" test ./mvnw -B verify
- * -Dit.test=OpenApiSpecIT -Dsurefire.skip=true -Dopenapi.write=true}.
+ * passes. With Docker only (P-7): the compose {@code test} service mounts {@code docs/api} read-only (D6-11), and an
+ * extra {@code -v} on the same path does not override that, so write in a copy of the project and copy the file out
+ * through a second mount (rebuild the image first if the code changed, the sources are baked in):
+ * {@code docker compose run --rm -v "$PWD/docs/api:/out" test sh -c 'cp -r /workspace /tmp/ws && cd /tmp/ws
+ * && ./mvnw -B verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=OpenApiSpecIT
+ * -Dopenapi.write=true && cp docs/api/openapi.yaml /out/'}. Then {@code docker compose run --rm test} checks it.
  */
 class OpenApiSpecIT extends AbstractApiIT {
 

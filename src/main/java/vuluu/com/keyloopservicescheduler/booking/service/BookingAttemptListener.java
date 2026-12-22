@@ -14,6 +14,13 @@ public interface BookingAttemptListener {
   void onClash(int attempt, ResourceClash clash);
 
   /**
+   * Called inside attempt {@code attempt}'s write transaction right after its Idempotency-Key row was inserted, before
+   * the D3-3 row locks (T6.2, D6-6). Tests hold the transaction open here so a second request with the same key really
+   * waits on the primary key.
+   */
+  void afterIdempotencyKeyInsert(int attempt);
+
+  /**
    * Called inside the cancel transaction right after the appointment row is locked and read, before its status is
    * checked (T4.1, D4-1). Tests delay here so two cancels really overlap; without the row lock both would then pass.
    */
